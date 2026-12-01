@@ -4,7 +4,7 @@
 
 **▶ Play it on Roblox: <https://www.roblox.com/games/92687375362911/Pet-rescue-obby>**
 
-A colourful, easy obstacle course for players of every age. Eight cute pets are stuck at the end of eight stages; reach each one to rescue it, and it follows you for the rest of the game.
+A colourful, easy obstacle course for players of every age. Twelve cute pets are stuck at the end of twelve stages; reach each one to rescue it, and it follows you for the rest of the game.
 
 My first Roblox game. The whole course is built from code when the server starts (no hand-placed parts), written in Luau.
 
@@ -19,7 +19,11 @@ My first Roblox game. The whole course is built from code when the server starts
 | 5 | Spinning bar | jump over the red bar as it sweeps round | 🐥 Duckling |
 | 6 | Jump pad | the glowing blue pad throws you up to a ledge | 🐷 Piglet |
 | 7 | Ladder | climb the orange ladder | 🐧 Penguin |
-| 8 | Sky stairs | jump up the floating stairs to the finish (big steps, close together) | 🌟 Golden Puppy |
+| 8 | Sky stairs | jump up the floating stairs (big steps, close together) | 🐻 Polar Bear |
+| 9 | Snowball slope ❄️ | walk uphill while snowballs roll down three lanes: step into a free lane | 🐉 Baby Dragon |
+| 10 | Lava pulse 🌋 | cross three bridges while the lava is low | 👽 Alien Pup |
+| 11 | Moon zone 🌙 | low gravity: huge jumps between floating moon rocks | 🦉 Owl |
+| 12 | Dark cave 🔦 | it goes dark and your torch lights the narrow path | 🌟 Golden Puppy |
 
 Also in the game:
 - checkpoints: fall in the slime and you come back at your last stage;
@@ -27,10 +31,14 @@ Also in the game:
 - **36 coins** spread over the stages (some in tricky spots: inside the spinning bar's circle, in the air above the jump pad, up the ladder);
 - a **Pet Shop** where coins buy skins for all your pets: Rainbow 🌈 (50), Neon ⚡ (100), Galaxy 🌌 (200), All Gold ✨ (400);
 - a **daily reward**: 10 coins on day 1 of a streak up to 100 on day 7;
+- **pet powers**: the Bunny lets you jump higher, the Duckling saves you once every life (it puts you back on the last safe ground), and the Golden Puppy gives you a double jump;
+- **Hard Mode** 💀 (unlocks after your first finish): you only restart at checkpoints 1, 4, 7 and 10, and coins count double;
+- **leaderboards** at the start: the 10 fastest finishes, one board for normal and one for Hard Mode (they fill up in the live game);
+- **badges** for the first pet, finishing with all pets, finishing in under 3 minutes, finishing without falling, and finishing in Hard Mode (add the badge ids in `BADGES` at the top of the server script);
 - **sounds and music** (coins, checkpoints, rescues, jump pad, shop, finish) with a mute button;
 - a speedrun timer, best time, stage and pet count on the leaderboard;
 - confetti, pop-up messages and a **Play again** button at the finish;
-- progress saving with DataStores (stage, pets, best time, coins, skins, pet names, daily streak) (once the game is published, see below). If loading a player's progress fails, the game does not save over it, so a short Roblox outage can't wipe anyone's stages or pets.
+- progress saving with DataStores (stage, pets, best times, coins, skins, pet names, daily streak, Hard Mode unlock) (once the game is published, see below). If loading a player's progress fails, the game does not save over it, so a short Roblox outage can't wipe anyone's stages or pets.
 
 ## How to open it
 

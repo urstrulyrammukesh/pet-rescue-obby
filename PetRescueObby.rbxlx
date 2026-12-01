@@ -4,7 +4,8 @@
 <Item class="Lighting" referent="RBX00000003"><Properties><string name="Name">Lighting</string><float name="ClockTime">14</float><float name="Brightness">2.5</float></Properties></Item>
 <Item class="ServerScriptService" referent="RBX00000005"><Properties><string name="Name">ServerScriptService</string></Properties><Item class="Script" referent="RBX00000004"><Properties><string name="Name">PetRescueServer</string><bool name="Disabled">false</bool><ProtectedString name="Source"><![CDATA[-- Pet Rescue Obby: server script
 -- Builds the whole course when the server starts, handles checkpoints, rescued pets that
--- follow you, the speedrun timer and saving progress.
+-- follow you (and their powers), coins, the pet shop, daily rewards, Hard Mode, the
+-- leaderboards, badges, the speedrun timer and saving progress.
 -- Goes in ServerScriptService (the place file already has it there).
 
 local Players = game:GetService("Players")
@@ -14,6 +15,8 @@ local DataStoreService = game:GetService("DataStoreService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HttpService = game:GetService("HttpService")
 local TextService = game:GetService("TextService")
+local BadgeService = game:GetService("BadgeService")
+local Debris = game:GetService("Debris")
 
 local BASE_Y = 30 -- height of the start platform's top surface
 
@@ -26,6 +29,10 @@ course.Name = "Course"
 local petFolder = Instance.new("Folder")
 petFolder.Name = "Pets"
 petFolder.Parent = workspace
+
+local snowFolder = Instance.new("Folder")
+snowFolder.Name = "Snowballs"
+snowFolder.Parent = workspace
 
 local remote = Instance.new("RemoteEvent")
 remote.Name = "ObbyEvent"
@@ -47,15 +54,25 @@ local C = {
 	slime = Color3.fromRGB(110, 255, 90),
 	white = Color3.fromRGB(245, 245, 250),
 	gold = Color3.fromRGB(255, 205, 60),
+	snow = Color3.fromRGB(235, 245, 255),
+	rock = Color3.fromRGB(110, 80, 70),
+	lava = Color3.fromRGB(255, 90, 20),
+	moon = Color3.fromRGB(150, 160, 200),
+	moonPit = Color3.fromRGB(120, 60, 200),
+	cave = Color3.fromRGB(110, 90, 160),
+	caveSlime = Color3.fromRGB(30, 80, 40),
+	caveDot = Color3.fromRGB(190, 140, 255),
 }
 local STAGE_COLORS = {
 	Color3.fromRGB(255, 99, 132), Color3.fromRGB(255, 159, 64), Color3.fromRGB(255, 205, 86),
 	Color3.fromRGB(75, 192, 192), Color3.fromRGB(54, 162, 235), Color3.fromRGB(153, 102, 255),
-	Color3.fromRGB(255, 120, 200), Color3.fromRGB(120, 220, 120), Color3.fromRGB(255, 215, 0),
+	Color3.fromRGB(255, 120, 200), Color3.fromRGB(120, 220, 120), Color3.fromRGB(120, 220, 255),
+	Color3.fromRGB(255, 120, 50), Color3.fromRGB(190, 190, 255), Color3.fromRGB(150, 100, 255),
+	Color3.fromRGB(255, 215, 0),
 }
 
 ---------------------------------------------------------------------------------------------
--- The eight pets you rescue (one at the end of each stage)
+-- The pets you rescue (one at the end of each stage); the Golden Puppy is always last
 ---------------------------------------------------------------------------------------------
 local PETS = {
 	{ name = "Puppy", emoji = "🐶", kind = "dog", body = Color3.fromRGB(176, 122, 74), extra = Color3.fromRGB(110, 70, 40) },
@@ -65,15 +82,37 @@ local PETS = {
 	{ name = "Duckling", emoji = "🐥", kind = "duck", body = Color3.fromRGB(255, 225, 60), extra = Color3.fromRGB(255, 140, 0) },
 	{ name = "Piglet", emoji = "🐷", kind = "pig", body = Color3.fromRGB(255, 175, 190), extra = Color3.fromRGB(240, 130, 150) },
 	{ name = "Penguin", emoji = "🐧", kind = "penguin", body = Color3.fromRGB(35, 35, 45), extra = Color3.fromRGB(255, 150, 0) },
-	{ name = "Golden Puppy", emoji = "🌟", kind = "dog", body = C.gold, extra = Color3.fromRGB(200, 150, 20), golden = true },
+	{ name = "Polar Bear", emoji = "🐻", kind = "bear", body = Color3.fromRGB(245, 248, 255), extra = Color3.fromRGB(215, 225, 240) },
+	{ name = "Baby Dragon", emoji = "🐉", kind = "dragon", body = Color3.fromRGB(90, 200, 110), extra = Color3.fromRGB(255, 120, 60) },
+	{ name = "Alien Pup", emoji = "👽", kind = "alien", body = Color3.fromRGB(140, 255, 150), extra = Color3.fromRGB(90, 200, 255) },
+	{ name = "Owl", emoji = "🦉", kind = "owl", body = Color3.fromRGB(150, 110, 70), extra = Color3.fromRGB(255, 170, 40) },
+	{ name = "Golden Puppy", emoji = "🌟", kind = "dog", body = Color3.fromRGB(255, 205, 60), extra = Color3.fromRGB(200, 150, 20), golden = true },
 }
-local TOTAL = #PETS + 1 -- checkpoints 1..9; checkpoint 9 is the finish
+local TOTAL = #PETS + 1 -- checkpoints 1..13; the last one is the finish
+
+-- Pet powers: which pet (by rescue order) gives which power
+local POWER = {
+	jump = 3, -- Bunny: jump higher
+	shield = 5, -- Duckling: once per life, saves you from slime, lava, snowballs and the spinner
+	doubleJump = #PETS, -- Golden Puppy: jump again in the air
+}
+local POWER_TEXT = {
+	[POWER.jump] = "🐰 Bunny power: you jump higher now!",
+	[POWER.shield] = "🐥 Duckling power: it saves you once every life!",
+	[POWER.doubleJump] = "🌟 Golden Puppy power: press jump again in the air!",
+}
+local NORMAL_JUMP = 7.2
+local BUNNY_JUMP = 9.5
+
+-- Hard Mode: you only restart at these checkpoints, and coins count double
+local HARD_CHECKPOINTS = { 1, 4, 7, 10, TOTAL }
 
 course:SetAttribute("TotalStages", TOTAL)
 course:SetAttribute("PetCount", #PETS)
+course:SetAttribute("DoubleJumpPet", POWER.doubleJump)
 
 ---------------------------------------------------------------------------------------------
--- Pet skins you can buy with coins, and the daily reward for each day of a streak
+-- Pet skins you can buy with coins, the daily reward, and badges
 ---------------------------------------------------------------------------------------------
 local SKINS = {
 	{ id = "normal", name = "Normal", price = 0 },
@@ -90,6 +129,16 @@ remote:SetAttribute("Skins", HttpService:JSONEncode(SKINS)) -- the shop on each 
 
 local DAILY_REWARDS = { 10, 15, 20, 25, 30, 40, 100 } -- coins for day 1..7 of a streak
 local NAME_LIMIT = 20 -- longest pet name, in letters
+
+-- Badge ids from the Creator Dashboard (0 = that badge is not set up yet)
+local BADGES = {
+	firstPet = 0, -- rescue your first pet
+	allPets = 0, -- finish the obby with every pet
+	speedy = 0, -- finish in under 3 minutes
+	noDeath = 0, -- finish without falling once
+	hardMode = 0, -- finish in Hard Mode
+}
+local SPEEDY_SECONDS = 180
 
 ---------------------------------------------------------------------------------------------
 -- Building helpers
@@ -124,6 +173,20 @@ local function floor(z1, z2, y, width, color)
 	})
 end
 
+-- An invisible box; the player's screen changes things while you are inside it
+local function zone(kind, cf, size)
+	return makePart({
+		Name = "Zone_" .. kind,
+		Size = size,
+		CFrame = cf,
+		Transparency = 1,
+		CanCollide = false,
+		CanTouch = false,
+		CanQuery = false,
+		Attrs = { Zone = kind },
+	})
+end
+
 local function characterFrom(hit)
 	local model = hit and hit.Parent
 	if not model then
@@ -136,12 +199,14 @@ local function characterFrom(hit)
 	return model, hum
 end
 
+local hurt -- set further down: kills, unless the Duckling's shield saves you
+
 local function killer(part)
 	part:SetAttribute("Kill", true)
 	part.Touched:Connect(function(hit)
 		local _, hum = characterFrom(hit)
-		if hum and hum.Health > 0 then
-			hum.Health = 0
+		if hum then
+			hurt(hum)
 		end
 	end)
 end
@@ -151,7 +216,7 @@ local function label(part, text, height)
 	gui.Size = UDim2.fromOffset(220, 60)
 	gui.StudsOffset = Vector3.new(0, height or 6, 0)
 	gui.AlwaysOnTop = false
-	gui.MaxDistance = 120
+	gui.MaxDistance = 70
 	local t = Instance.new("TextLabel")
 	t.Size = UDim2.fromScale(1, 1)
 	t.BackgroundTransparency = 1
@@ -237,6 +302,28 @@ local function buildPet(def, cf, parent)
 		piece(Vector3.new(0.6, 0.25, 0.5), CFrame.new(0, 2.0, -1.8), def.extra, block) -- beak
 		piece(Vector3.new(0.6, 0.2, 0.8), CFrame.new(0.5, 0.1, -0.5), def.extra, block) -- feet
 		piece(Vector3.new(0.6, 0.2, 0.8), CFrame.new(-0.5, 0.1, -0.5), def.extra, block)
+	elseif kind == "bear" then
+		piece(Vector3.new(0.55, 0.55, 0.55), CFrame.new(0.6, 2.85, -0.8), def.body) -- round ears
+		piece(Vector3.new(0.55, 0.55, 0.55), CFrame.new(-0.6, 2.85, -0.8), def.body)
+		piece(Vector3.new(0.8, 0.6, 0.5), CFrame.new(0, 1.95, -1.55), def.extra) -- muzzle
+		piece(Vector3.new(0.3, 0.3, 0.3), CFrame.new(0, 2.05, -1.8), black) -- nose
+	elseif kind == "dragon" then
+		piece(Vector3.new(0.2, 0.5, 0.2), CFrame.new(0.35, 3.0, -0.8), def.extra, block) -- horns
+		piece(Vector3.new(0.2, 0.5, 0.2), CFrame.new(-0.35, 3.0, -0.8), def.extra, block)
+		piece(Vector3.new(0.2, 1.1, 1.3), CFrame.new(1.1, 1.7, 0.2) * CFrame.Angles(0, 0, math.rad(-30)), def.extra, block) -- wings
+		piece(Vector3.new(0.2, 1.1, 1.3), CFrame.new(-1.1, 1.7, 0.2) * CFrame.Angles(0, 0, math.rad(30)), def.extra, block)
+		piece(Vector3.new(0.4, 0.4, 1.4), CFrame.new(0, 0.8, 1.4) * CFrame.Angles(math.rad(20), 0, 0), def.body, block) -- tail
+	elseif kind == "alien" then
+		piece(Vector3.new(0.12, 0.8, 0.12), CFrame.new(0.4, 3.1, -0.9), def.body, block) -- antennae
+		piece(Vector3.new(0.12, 0.8, 0.12), CFrame.new(-0.4, 3.1, -0.9), def.body, block)
+		piece(Vector3.new(0.35, 0.35, 0.35), CFrame.new(0.4, 3.55, -0.9), def.extra)
+		piece(Vector3.new(0.35, 0.35, 0.35), CFrame.new(-0.4, 3.55, -0.9), def.extra)
+	elseif kind == "owl" then
+		piece(Vector3.new(0.55, 0.55, 0.3), CFrame.new(0.35, 2.3, -1.5), C.white) -- big eye rings
+		piece(Vector3.new(0.55, 0.55, 0.3), CFrame.new(-0.35, 2.3, -1.5), C.white)
+		piece(Vector3.new(0.25, 0.5, 0.2), CFrame.new(0.5, 3.0, -0.8), def.body, block) -- ear tufts
+		piece(Vector3.new(0.25, 0.5, 0.2), CFrame.new(-0.5, 3.0, -0.8), def.body, block)
+		piece(Vector3.new(0.3, 0.3, 0.4), CFrame.new(0, 1.95, -1.7), def.extra, block) -- beak
 	end
 
 	if def.golden then
@@ -285,6 +372,9 @@ local checkpoints = {} -- [n] = pad part
 local movers = {} -- moving platforms
 local spinners = {} -- spinning bars
 local coins = {} -- coin parts; each player collects each coin once per run
+local dangers = {} -- parts moved by code that hurt you when you overlap them (spinner, lava)
+local lavaPools = {} -- lava that rises and falls
+local snowSlopes = {} -- where snowballs start rolling
 
 -- A gold coin floating at (x, y, z); y is the coin's centre
 local function coin(x, y, z)
@@ -324,7 +414,7 @@ local function checkpoint(n, z, y)
 		local def = PETS[n - 1]
 		local stand = makePart({ Name = "PetStand", Size = Vector3.new(4, 1, 4), CFrame = CFrame.new(7, y + 0.5, z + 8), Color = C.stone })
 		local pet = buildPet(def, CFrame.new(7, y + 1, z + 8), course)
-		label(stand, "Help! " .. def.emoji, 6)
+		label(stand, "Help! " .. def.emoji, 4) -- lower than the "Stage" sign, so they don't overlap
 		pet.Name = "Waiting" .. def.name
 	end
 	return z + 16
@@ -453,8 +543,9 @@ local function stageSpinner(z, y)
 		Material = Enum.Material.Neon,
 		CanCollide = false,
 	})
-	killer(bar)
+	bar:SetAttribute("Kill", true)
 	table.insert(spinners, { part = bar, center = center + Vector3.new(0, 0.9, 0), speed = 1.1 })
+	table.insert(dangers, bar)
 	for _, spot in ipairs({ Vector3.new(-11, 0, -8), Vector3.new(11, 0, -8), Vector3.new(-11, 0, 8), Vector3.new(11, 0, 8) }) do
 		coin(spot.X, y + 2.5, center.Z + spot.Z)
 	end
@@ -500,6 +591,131 @@ local function stageStairs(z, y)
 	return z + 44, y + 17.5
 end
 
+-- Stage 9: walk up a snowy slope while snowballs roll down at you
+local function stageSnow(z, y)
+	local len, rise = 60, 12
+	local angle = math.atan(rise / len)
+	local slopeLength = math.sqrt(len * len + rise * rise)
+	local up = Vector3.new(0, math.cos(angle), -math.sin(angle))
+	local cf = CFrame.new(Vector3.new(0, y + rise / 2, z + len / 2) - up) * CFrame.Angles(-angle, 0, 0)
+	local slope = makePart({ Name = "SnowSlope", Size = Vector3.new(16, 2, slopeLength), CFrame = cf, Color = C.snow, Material = Enum.Material.Snow })
+	for _, side in ipairs({ -1, 1 }) do
+		makePart({
+			Name = "SnowRail",
+			Size = Vector3.new(1, 3, slopeLength),
+			CFrame = cf * CFrame.new(side * 8.5, 2.5, 0),
+			Color = C.white,
+			Material = Enum.Material.Ice,
+			Transparency = 0.3,
+		})
+	end
+	label(slope, "❄️ Dodge the snowballs!", 6)
+	for i = 1, 4 do
+		local f = i / 5
+		coin((i % 2 == 0) and 4.5 or -4.5, y + rise * f + 2.5, z + len * f)
+	end
+	table.insert(snowSlopes, { top = Vector3.new(0, y + rise + 3, z + len - 4), bottomZ = z + 2, lowY = y - 10 })
+	return z + len, y + rise
+end
+
+-- Stage 10: cross the bridges while the lava is low
+local function stageLava(z, y)
+	local bridgeX = { 0, 5, -5 }
+	for i = 1, 3 do
+		local z0 = z + (i - 1) * 20
+		makePart({ Name = "Bridge", Size = Vector3.new(4, 1, 12), CFrame = CFrame.new(bridgeX[i], y - 0.5, z0 + 6), Color = C.rock, Material = Enum.Material.Basalt })
+		local lava = makePart({
+			Name = "Lava",
+			Size = Vector3.new(18, 4, 12),
+			CFrame = CFrame.new(0, y - 4.5, z0 + 6),
+			Color = C.lava,
+			Material = Enum.Material.Neon,
+			CanCollide = false,
+		})
+		lava:SetAttribute("Kill", true)
+		table.insert(dangers, lava)
+		table.insert(lavaPools, { part = lava, z = z0 + 6, low = y - 4.5, high = y - 1.4, phase = i * 1.9 })
+		coin(bridgeX[i], y + 2.5, z0 + 6)
+		if i < 3 then
+			floor(z0 + 12, z0 + 20, y, 18, C.rock)
+			coin(0, y + 2.5, z0 + 16)
+		end
+	end
+	local sign = makePart({ Name = "LavaSign", Size = Vector3.new(1, 1, 1), CFrame = CFrame.new(0, y + 1, z), Transparency = 1, CanCollide = false, CanQuery = false, CanTouch = false })
+	label(sign, "🌋 Cross when the lava is low!", 6)
+	return z + 52, y
+end
+
+-- Stage 11: low gravity! Big jumps between floating moon rocks
+local function stageMoon(z, y)
+	zone("moon", CFrame.new(0, y + 25, z + 41), Vector3.new(60, 90, 86))
+	local pit = makePart({
+		Name = "MoonPit",
+		Size = Vector3.new(60, 1, 86),
+		CFrame = CFrame.new(0, y - 12, z + 41),
+		Color = C.moonPit,
+		Material = Enum.Material.Neon,
+		Transparency = 0.4,
+	})
+	killer(pit) -- so a fall doesn't take ages in low gravity
+	local first = nil
+	for i = 1, 5 do
+		local x = (i % 2 == 0) and 5 or -5
+		local zc = z + 10 + (i - 1) * 16
+		local top = y + i * 4
+		local rock = makePart({ Name = "MoonRock", Size = Vector3.new(8, 2, 8), CFrame = CFrame.new(x, top - 1, zc), Color = C.moon, Material = Enum.Material.Slate })
+		first = first or rock
+		coin(x, top + 7, zc) -- up high: only a moon jump reaches it
+	end
+	label(first, "🌙 Low gravity! Jump far!", 6)
+	return z + 82, y + 20
+end
+
+-- Stage 12: a dark cave; your torch lights the narrow path
+local function stageDark(z, y)
+	zone("dark", CFrame.new(0, y + 20, z + 36), Vector3.new(70, 70, 76))
+	-- nothing here glows except small guide dots and the coins: your torch shows the way
+	local slime = makePart({
+		Name = "CaveSlime",
+		Size = Vector3.new(36, 1, 72),
+		CFrame = CFrame.new(0, y - 1.5, z + 36),
+		Color = C.caveSlime,
+		Material = Enum.Material.Mud,
+	})
+	killer(slime)
+	local first = nil
+	local function beam(x, zc, sx, sz)
+		local p = makePart({ Name = "CavePath", Size = Vector3.new(sx, 1, sz), CFrame = CFrame.new(x, y - 0.5, zc), Color = C.cave, Material = Enum.Material.Slate })
+		first = first or p
+		coin(x, y + 2.5, zc)
+		-- glowing dots at both ends of each piece of path
+		local long = sx > sz and Vector3.new(sx / 2 - 0.5, 0, 0) or Vector3.new(0, 0, sz / 2 - 0.5)
+		for _, sign in ipairs({ -1, 1 }) do
+			makePart({
+				Name = "CaveDot",
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.new(0.5, 0.5, 0.5),
+				CFrame = CFrame.new(Vector3.new(x, y + 0.25, zc) + long * sign),
+				Color = C.caveDot,
+				Material = Enum.Material.Neon,
+				CanCollide = false,
+				CanQuery = false,
+				CanTouch = false,
+			})
+		end
+	end
+	beam(0, z + 6, 4, 12)
+	beam(5, z + 14, 14, 4)
+	beam(10, z + 24, 4, 16)
+	beam(10, z + 38, 4, 8) -- small gap before this one
+	beam(3, z + 44, 18, 4)
+	beam(-4, z + 52, 4, 12)
+	beam(-4, z + 64, 4, 8) -- and before this one
+	beam(0, z + 70, 12, 4)
+	label(first, "🔦 Dark cave! Stay on the path", 6)
+	return z + 72, y
+end
+
 ---------------------------------------------------------------------------------------------
 -- Build the course
 ---------------------------------------------------------------------------------------------
@@ -538,7 +754,7 @@ local function buildCourse()
 	local sea = makePart({
 		Name = "SlimeSea",
 		Size = Vector3.new(2048, 2, 2048),
-		CFrame = CFrame.new(0, 0, 250),
+		CFrame = CFrame.new(0, 0, 400),
 		Color = C.slime,
 		Material = Enum.Material.Neon,
 		Transparency = 0.3,
@@ -547,7 +763,10 @@ local function buildCourse()
 
 	floor(-14, 10, BASE_Y, 24, C.grass) -- start island around the SpawnLocation
 
-	local stages = { stageStones, stageSlime, stageMovers, stageTiles, stageSpinner, stageJumpPad, stageTruss, stageStairs }
+	local stages = {
+		stageStones, stageSlime, stageMovers, stageTiles, stageSpinner, stageJumpPad,
+		stageTruss, stageStairs, stageSnow, stageLava, stageMoon, stageDark,
+	}
 	local z, y = 10, BASE_Y
 	for n, build in ipairs(stages) do
 		z = checkpoint(n, z, y)
@@ -563,9 +782,31 @@ local function buildCourse()
 	end
 end
 
+-- Snowballs roll down one of three lanes, so you can always step into another lane
+local SNOW_LANES = { -5, 0, 5 }
+local SNOW_SPEED = 12
+local SNOW_EVERY = 3.2 -- seconds between snowballs
+
+local function spawnSnowball(slope)
+	local ball = Instance.new("Part")
+	ball.Name = "Snowball"
+	ball.Shape = Enum.PartType.Ball
+	ball.Size = Vector3.new(4, 4, 4)
+	ball.Color = C.snow
+	ball.Material = Enum.Material.Snow
+	ball.CFrame = CFrame.new(slope.top + Vector3.new(SNOW_LANES[math.random(#SNOW_LANES)], 0, 0))
+	ball.CustomPhysicalProperties = PhysicalProperties.new(0.5, 0.3, 0.2)
+	ball.Parent = snowFolder
+	ball:SetNetworkOwner(nil)
+	ball.AssemblyLinearVelocity = Vector3.new(0, 0, -6)
+	killer(ball)
+	Debris:AddItem(ball, 15)
+end
+
 ---------------------------------------------------------------------------------------------
--- Player data: stage, pets rescued, best time, coins, skins, pet names, daily streak
+-- Player data: stage, pets, best times, coins, skins, pet names, daily streak, Hard Mode
 ---------------------------------------------------------------------------------------------
+local DATA_VERSION = 2 -- 2 = twelve pets (version 1 had eight)
 local store = nil
 do
 	local ok, result = pcall(function()
@@ -578,7 +819,7 @@ do
 	end
 end
 
-local data = {} -- [player] = { stage, pets, best, runStart, loadFailed, coins, owned, skin, names, lastDaily, streak, collected }
+local data = {} -- [player] = progress table, see loadData
 local followers = {} -- [player] = { pet models }
 local lastRequest = {} -- [player] = os.clock() of the last button press, to ignore spam
 
@@ -603,7 +844,7 @@ local function cleanOwned(saved)
 end
 
 local function cleanNames(saved)
-	local names = {} -- keys are "1".."8" (data stores don't like gaps in lists)
+	local names = {} -- keys are "1".."12" (data stores don't like gaps in lists)
 	if typeof(saved) == "table" then
 		for i = 1, #PETS do
 			local name = saved[tostring(i)]
@@ -638,23 +879,45 @@ local function loadData(player)
 		saved = {}
 	end
 	local stage = math.clamp(tonumber(saved.stage) or 1, 1, TOTAL)
+	local pets = math.clamp(tonumber(saved.pets) or 0, 0, #PETS)
+	local names = cleanNames(saved.names)
+	if saved.v ~= DATA_VERSION and next(saved) ~= nil then
+		-- saved with the old 8-pet course: the 8th pet was the Golden Puppy, which is now the 12th
+		if pets >= 8 then
+			pets = 7
+		end
+		stage = math.min(stage, 8)
+		if names["8"] then
+			names["12"] = names["8"]
+			names["8"] = nil
+		end
+	end
 	if stage >= TOTAL then
 		stage = 1 -- finished last time: start a new run
 	end
 	local owned = cleanOwned(saved.owned)
+	local best = tonumber(saved.best)
 	return {
 		stage = stage,
-		pets = math.clamp(tonumber(saved.pets) or 0, 0, #PETS),
-		best = tonumber(saved.best),
+		pets = pets,
+		best = best,
+		bestHard = tonumber(saved.bestHard),
+		finishedOnce = saved.finishedOnce == true or best ~= nil,
 		runStart = nil,
 		loadFailed = loadFailed,
 		coins = math.max(0, math.floor(tonumber(saved.coins) or 0)),
 		owned = owned,
 		skin = (typeof(saved.skin) == "string" and owned[saved.skin]) and saved.skin or "normal",
-		names = cleanNames(saved.names),
+		names = names,
 		lastDaily = tonumber(saved.lastDaily),
 		streak = math.clamp(tonumber(saved.streak) or 0, 0, #DAILY_REWARDS),
-		collected = {}, -- coins picked up this run (not saved)
+		-- not saved:
+		collected = {}, -- coins picked up this run
+		hard = false, -- playing Hard Mode right now
+		deaths = 0, -- falls during this run
+		shieldReady = false, -- the Duckling can save you once
+		lastSafe = nil, -- last solid ground you stood on
+		safeUntil = 0, -- can't be hurt until this time (just after the shield saved you)
 	}
 end
 
@@ -665,9 +928,12 @@ local function saveData(player)
 	end
 	pcall(function()
 		store:SetAsync("p_" .. player.UserId, {
+			v = DATA_VERSION,
 			stage = d.stage,
 			pets = d.pets,
 			best = d.best,
+			bestHard = d.bestHard,
+			finishedOnce = d.finishedOnce,
 			coins = d.coins,
 			owned = d.owned,
 			skin = d.skin,
@@ -688,9 +954,59 @@ local function updateStats(player)
 	stats.Pets.Value = d.pets
 	stats.Coins.Value = d.coins
 	stats.Best.Value = formatTime(d.best)
-	-- the shop on the player's screen reads these
+	-- the player's screen reads these
 	player:SetAttribute("Skin", d.skin)
 	player:SetAttribute("OwnedSkins", HttpService:JSONEncode(d.owned))
+	player:SetAttribute("HardUnlocked", d.finishedOnce)
+	player:SetAttribute("Hard", d.hard)
+end
+
+local function awardBadge(player, key)
+	local id = BADGES[key]
+	if not id or id == 0 then
+		return
+	end
+	task.spawn(function()
+		pcall(function()
+			BadgeService:AwardBadge(player.UserId, id)
+		end)
+	end)
+end
+
+-- Bunny: jump higher. (The Duckling's shield is in hurt(); the Golden Puppy's double jump
+-- happens on the player's own computer.)
+local function applyPowers(player)
+	local d = data[player]
+	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if not d or not hum then
+		return
+	end
+	hum.UseJumpPower = false
+	hum.JumpHeight = d.pets >= POWER.jump and BUNNY_JUMP or NORMAL_JUMP
+end
+
+hurt = function(hum)
+	if hum.Health <= 0 then
+		return
+	end
+	local char = hum.Parent
+	local player = Players:GetPlayerFromCharacter(char)
+	local d = player and data[player]
+	if d then
+		if os.clock() < d.safeUntil then
+			return
+		end
+		local hrp = char:FindFirstChild("HumanoidRootPart")
+		if d.shieldReady and d.lastSafe and hrp then
+			d.shieldReady = false
+			d.safeUntil = os.clock() + 1.5
+			char:PivotTo(CFrame.new(d.lastSafe + Vector3.new(0, 3, 0)) * hrp.CFrame.Rotation)
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			remote:FireClient(player, "toast", "🐥 Your Duckling saved you!")
+			return
+		end
+	end
+	hum.Health = 0
 end
 
 local function refreshFollowers(player)
@@ -723,18 +1039,154 @@ local function refreshFollowers(player)
 	end
 end
 
+-- Where you come back after falling: your checkpoint, or in Hard Mode the last big one
+local function respawnStage(d)
+	if not d.hard then
+		return d.stage
+	end
+	local stage = 1
+	for _, n in ipairs(HARD_CHECKPOINTS) do
+		if n <= d.stage then
+			stage = n
+		end
+	end
+	return stage
+end
+
 local function sendToCheckpoint(player)
 	local d = data[player]
 	local char = player.Character
-	if not d or not char or d.stage <= 1 then
+	if not d or not char then
 		return
 	end
-	local pad = checkpoints[d.stage]
+	local stage = respawnStage(d)
+	if stage <= 1 then
+		return
+	end
+	local pad = checkpoints[stage]
 	if pad then
 		char:PivotTo(pad.CFrame + Vector3.new(0, 4, 0))
 	end
 end
 
+---------------------------------------------------------------------------------------------
+-- Leaderboards: the 10 fastest finishes, one board for normal and one for Hard Mode
+---------------------------------------------------------------------------------------------
+local function orderedStore(name)
+	local ok, result = pcall(function()
+		return DataStoreService:GetOrderedDataStore(name)
+	end)
+	return ok and result or nil
+end
+
+local boards = {
+	normal = { title = "🏆 Fastest Rescuers", store = orderedStore("PetRescueTimes_v1"), x = -6.2, rows = {} },
+	hard = { title = "💀 Hard Mode Heroes", store = orderedStore("PetRescueTimesHard_v1"), x = 6.2, rows = {} },
+}
+local nameCache = {}
+
+local function nameOf(userId)
+	if nameCache[userId] then
+		return nameCache[userId]
+	end
+	local ok, name = pcall(function()
+		return Players:GetNameFromUserIdAsync(userId)
+	end)
+	name = ok and name or "Player"
+	nameCache[userId] = name
+	return name
+end
+
+local function buildBoard(board)
+	local part = makePart({
+		Name = "Leaderboard",
+		Size = Vector3.new(11, 13, 0.6),
+		CFrame = CFrame.new(board.x, BASE_Y + 6.5, -12.5),
+		Color = Color3.fromRGB(40, 30, 70),
+	})
+	local surface = Instance.new("SurfaceGui")
+	surface.Face = Enum.NormalId.Back -- faces the spawn
+	surface.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	surface.PixelsPerStud = 40
+	surface.Parent = part
+	local title = Instance.new("TextLabel")
+	title.BackgroundTransparency = 1
+	title.Size = UDim2.new(1, -20, 0, 70)
+	title.Position = UDim2.fromOffset(10, 10)
+	title.Font = Enum.Font.FredokaOne
+	title.TextScaled = true
+	title.TextColor3 = Color3.fromRGB(255, 220, 90)
+	title.Text = board.title
+	title.Parent = surface
+	for i = 1, 10 do
+		local row = Instance.new("TextLabel")
+		row.BackgroundTransparency = 1
+		row.Size = UDim2.new(1, -40, 0, 38)
+		row.Position = UDim2.fromOffset(20, 90 + (i - 1) * 42)
+		row.Font = Enum.Font.FredokaOne
+		row.TextScaled = true
+		row.TextXAlignment = Enum.TextXAlignment.Left
+		row.TextColor3 = Color3.new(1, 1, 1)
+		row.Text = ""
+		row.Parent = surface
+		board.rows[i] = row
+	end
+end
+
+local function refreshBoard(board)
+	local rows = board.rows
+	local function message(text)
+		for i, row in ipairs(rows) do
+			row.Text = i == 1 and text or ""
+		end
+	end
+	if not board.store then
+		message("Shows in the live game")
+		return
+	end
+	local ok, pages = pcall(function()
+		return board.store:GetSortedAsync(true, 10)
+	end)
+	if not ok then
+		if string.find(tostring(pages), "Studio access to APIs", 1, true) then
+			board.store = nil -- Studio test with API access off: don't keep asking
+		end
+		message("Shows in the live game")
+		return
+	end
+	local entries = pages:GetCurrentPage()
+	if #entries == 0 then
+		message("No times yet. Be the first!")
+		return
+	end
+	for i, row in ipairs(rows) do
+		local entry = entries[i]
+		if entry then
+			row.Text = i .. ". " .. nameOf(tonumber(entry.key)) .. "  " .. formatTime(entry.value / 100)
+		else
+			row.Text = ""
+		end
+	end
+end
+
+local function submitTime(player, board, seconds)
+	if not board.store then
+		return
+	end
+	task.spawn(function()
+		local ok = pcall(function()
+			board.store:SetAsync(tostring(player.UserId), math.floor(seconds * 100))
+		end)
+		if ok then
+			task.wait(2)
+			refreshBoard(board)
+		end
+	end)
+end
+
+---------------------------------------------------------------------------------------------
+-- Checkpoints, coins, daily reward, joining
+---------------------------------------------------------------------------------------------
 local function onCheckpoint(n, hit)
 	local char, hum = characterFrom(hit)
 	if not hum or hum.Health <= 0 then
@@ -748,35 +1200,66 @@ local function onCheckpoint(n, hit)
 
 	if n == 1 and d.stage <= 1 and not d.runStart then
 		d.runStart = workspace:GetServerTimeNow()
+		d.deaths = 0
 		player:SetAttribute("RunStart", d.runStart)
-		remote:FireClient(player, "start")
+		remote:FireClient(player, "start", d.hard)
 	end
 
 	if n <= d.stage then
 		return
 	end
 	d.stage = n
+	d.shieldReady = d.pets >= POWER.shield -- the Duckling rests at every checkpoint
 
 	local rescuedIndex = n - 1
 	if rescuedIndex > d.pets then
 		d.pets = rescuedIndex
+		d.shieldReady = d.pets >= POWER.shield
 		refreshFollowers(player)
-		remote:FireClient(player, "rescued", PETS[rescuedIndex].name, PETS[rescuedIndex].emoji, rescuedIndex)
+		applyPowers(player)
+		remote:FireClient(player, "rescued", PETS[rescuedIndex].name, PETS[rescuedIndex].emoji, rescuedIndex, POWER_TEXT[rescuedIndex])
+		if rescuedIndex == 1 then
+			awardBadge(player, "firstPet")
+		end
 	else
 		remote:FireClient(player, "checkpoint", n)
 	end
 
 	if n == TOTAL then
 		local time = nil
+		local newBest = false
 		if d.runStart then
 			time = workspace:GetServerTimeNow() - d.runStart
-			if not d.best or time < d.best then
+			if d.hard then
+				if not d.bestHard or time < d.bestHard then
+					d.bestHard = time
+					newBest = true
+				end
+			elseif not d.best or time < d.best then
 				d.best = time
+				newBest = true
 			end
 		end
 		d.runStart = nil
 		player:SetAttribute("RunStart", nil)
-		remote:FireClient(player, "finish", time and formatTime(time) or nil, formatTime(d.best))
+		local shownBest = d.hard and d.bestHard or d.best
+		remote:FireClient(player, "finish", time and formatTime(time) or nil, formatTime(shownBest), d.hard, not d.finishedOnce)
+		d.finishedOnce = true
+		if time then
+			awardBadge(player, "allPets")
+			if time < SPEEDY_SECONDS then
+				awardBadge(player, "speedy")
+			end
+			if d.deaths == 0 then
+				awardBadge(player, "noDeath")
+			end
+			if d.hard then
+				awardBadge(player, "hardMode")
+			end
+			if newBest then
+				submitTime(player, d.hard and boards.hard or boards.normal, time)
+			end
+		end
 		saveData(player)
 	end
 	updateStats(player)
@@ -793,7 +1276,7 @@ local function onCoin(id, hit)
 		return
 	end
 	d.collected[id] = true
-	d.coins += 1
+	d.coins += d.hard and 2 or 1
 	updateStats(player)
 	remote:FireClient(player, "coin", id)
 end
@@ -834,12 +1317,27 @@ local function onPlayerAdded(player)
 	best.Parent = stats
 	stats.Parent = player
 
-	player.CharacterAdded:Connect(function(char)
+	local function setUpCharacter(char)
+		local hum = char:WaitForChild("Humanoid", 10)
 		char:WaitForChild("HumanoidRootPart", 10)
 		task.wait() -- let the normal spawn finish first
+		local d = data[player]
+		if d then
+			d.shieldReady = d.pets >= POWER.shield
+			d.lastSafe = nil
+			if hum then
+				hum.Died:Connect(function()
+					if d.runStart then
+						d.deaths += 1
+					end
+				end)
+			end
+		end
 		sendToCheckpoint(player)
 		refreshFollowers(player)
-	end)
+		applyPowers(player)
+	end
+	player.CharacterAdded:Connect(setUpCharacter)
 
 	local loaded = loadData(player)
 	if not player.Parent then
@@ -851,8 +1349,10 @@ local function onPlayerAdded(player)
 	end
 	updateStats(player)
 	if player.Character then
-		sendToCheckpoint(player)
-		refreshFollowers(player)
+		task.spawn(setUpCharacter, player.Character)
+	end
+	if loaded.best then
+		submitTime(player, boards.normal, loaded.best) -- make sure older best times are on the board
 	end
 end
 
@@ -860,6 +1360,17 @@ local function trim(text)
 	text = string.gsub(text, "^%s+", "")
 	text = string.gsub(text, "%s+$", "")
 	return text
+end
+
+local function restartRun(player, d)
+	d.stage = 1
+	d.runStart = nil
+	d.collected = {}
+	d.deaths = 0
+	player:SetAttribute("RunStart", nil)
+	updateStats(player)
+	remote:FireClient(player, "coinsReset")
+	player:LoadCharacter()
 end
 
 remote.OnServerEvent:Connect(function(player, action, a, b)
@@ -874,13 +1385,15 @@ remote.OnServerEvent:Connect(function(player, action, a, b)
 	lastRequest[player] = now
 
 	if action == "restart" then
-		d.stage = 1
-		d.runStart = nil
-		d.collected = {}
-		player:SetAttribute("RunStart", nil)
-		updateStats(player)
-		remote:FireClient(player, "coinsReset")
-		player:LoadCharacter()
+		restartRun(player, d)
+	elseif action == "hardMode" then
+		-- switch Hard Mode on or off (only after finishing once); starts a new run
+		if typeof(a) ~= "boolean" or not d.finishedOnce or a == d.hard then
+			return
+		end
+		d.hard = a
+		restartRun(player, d)
+		remote:FireClient(player, "toast", a and "💀 Hard Mode: fewer checkpoints, double coins!" or "Normal mode")
 	elseif action == "buy" then
 		-- buy a skin (or just wear it if you already own it)
 		local skin = typeof(a) == "string" and SKIN_BY_ID[a]
@@ -931,6 +1444,8 @@ end)
 -- Start everything
 ---------------------------------------------------------------------------------------------
 buildCourse()
+buildBoard(boards.normal)
+buildBoard(boards.hard)
 
 for n, pad in ipairs(checkpoints) do
 	pad.Touched:Connect(function(hit)
@@ -968,12 +1483,35 @@ game:BindToClose(function()
 	end
 end)
 
+-- snowballs keep rolling, and the leaderboards refresh every minute
+task.spawn(function()
+	while true do
+		for _, slope in ipairs(snowSlopes) do
+			spawnSnowball(slope)
+		end
+		task.wait(SNOW_EVERY)
+	end
+end)
+task.spawn(function()
+	while true do
+		refreshBoard(boards.normal)
+		refreshBoard(boards.hard)
+		task.wait(60)
+	end
+end)
+
 ---------------------------------------------------------------------------------------------
--- Every frame: move platforms, spin bars, walk the pets
+-- Every frame: move platforms, spin bars, move lava, check dangers, walk the pets
 ---------------------------------------------------------------------------------------------
 local overlap = OverlapParams.new()
 overlap.FilterType = Enum.RaycastFilterType.Exclude
-overlap.FilterDescendantsInstances = { course, petFolder }
+overlap.FilterDescendantsInstances = { course, petFolder, snowFolder }
+
+local groundRay = RaycastParams.new()
+groundRay.FilterType = Enum.RaycastFilterType.Exclude
+groundRay.RespectCanCollide = true
+local UNSAFE = { FadeTile = true, MovingPlatform = true, Snowball = true, Bridge = true } -- never a place to be saved back to
+local lastSafeCheck = 0
 
 RunService.Heartbeat:Connect(function(dt)
 	local t = os.clock()
@@ -984,10 +1522,52 @@ RunService.Heartbeat:Connect(function(dt)
 
 	for _, s in ipairs(spinners) do
 		s.part.CFrame = CFrame.new(s.center) * CFrame.Angles(0, t * s.speed, 0)
-		for _, hit in ipairs(workspace:GetPartsInPart(s.part, overlap)) do
+	end
+
+	-- lava stays low most of the time, then rises over the bridges for a bit
+	for _, pool in ipairs(lavaPools) do
+		local wave = (math.sin(2 * math.pi * t / 5 + pool.phase) - 0.2) / 0.8
+		local h = math.clamp(wave, 0, 1)
+		pool.part.CFrame = CFrame.new(0, pool.low + (pool.high - pool.low) * h, pool.z)
+	end
+
+	for _, part in ipairs(dangers) do
+		for _, hit in ipairs(workspace:GetPartsInPart(part, overlap)) do
 			local _, hum = characterFrom(hit)
-			if hum and hum.Health > 0 then
-				hum.Health = 0
+			if hum then
+				hurt(hum)
+			end
+		end
+	end
+
+	-- snowballs: keep them from getting too fast, and remove them at the bottom
+	for _, ball in ipairs(snowFolder:GetChildren()) do
+		local v = ball.AssemblyLinearVelocity
+		if v.Magnitude > SNOW_SPEED then
+			ball.AssemblyLinearVelocity = v.Unit * SNOW_SPEED
+		end
+		for _, slope in ipairs(snowSlopes) do
+			if ball.Position.Z < slope.bottomZ or ball.Position.Y < slope.lowY then
+				ball:Destroy()
+				break
+			end
+		end
+	end
+
+	-- remember the last solid, safe ground each player stood on (for the Duckling's save)
+	if t - lastSafeCheck > 0.3 then
+		lastSafeCheck = t
+		for player, d in pairs(data) do
+			local char = player.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if hrp and hum and hum.Health > 0 and t > d.safeUntil then
+				groundRay.FilterDescendantsInstances = { char, petFolder, snowFolder }
+				local result = workspace:Raycast(hrp.Position, Vector3.new(0, -5, 0), groundRay)
+				local part = result and result.Instance
+				if part and not part:GetAttribute("Kill") and not UNSAFE[part.Name] then
+					d.lastSafe = result.Position
+				end
 			end
 		end
 	end
@@ -1012,8 +1592,10 @@ end)
 </Item>
 <Item class="StarterPlayer" referent="RBX00000008"><Properties><string name="Name">StarterPlayer</string></Properties><Item class="StarterPlayerScripts" referent="RBX00000007"><Properties><string name="Name">StarterPlayerScripts</string></Properties><Item class="LocalScript" referent="RBX00000006"><Properties><string name="Name">PetRescueClient</string><bool name="Disabled">false</bool><ProtectedString name="Source"><![CDATA[-- Pet Rescue Obby: player script
 -- Shows the HUD (stage, pets, coins, timer), pop-up messages and confetti, the "Play again"
--- button, the pet shop, the box for naming a rescued pet, sounds and music, spinning coins
--- and rainbow pets, and makes jump pads launch your character.
+-- button, the pet shop, the Hard Mode switch, the box for naming a rescued pet, sounds and
+-- music, spinning coins and rainbow pets. It also runs things that happen on your own
+-- computer: jump pads, the Golden Puppy's double jump, low gravity in the Moon zone and
+-- the torch in the Dark cave.
 -- Goes in StarterPlayer > StarterPlayerScripts (the place file already has it there).
 
 local Players = game:GetService("Players")
@@ -1022,14 +1604,17 @@ local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SoundService = game:GetService("SoundService")
 local HttpService = game:GetService("HttpService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
 
 local player = Players.LocalPlayer
 local remote = ReplicatedStorage:WaitForChild("ObbyEvent")
 local course = workspace:WaitForChild("Course")
 local stats = player:WaitForChild("leaderstats")
 
-local TOTAL = course:GetAttribute("TotalStages") or 9
-local PET_COUNT = course:GetAttribute("PetCount") or 8
+local TOTAL = course:GetAttribute("TotalStages") or 13
+local PET_COUNT = course:GetAttribute("PetCount") or 12
+local DOUBLE_JUMP_PET = course:GetAttribute("DoubleJumpPet") or PET_COUNT
 local NAME_LIMIT = 20
 local SKINS = HttpService:JSONDecode(remote:GetAttribute("Skins") or "[]")
 
@@ -1159,6 +1744,14 @@ local muteButton = button(gui, {
 	Size = UDim2.fromOffset(120, 46),
 	BackgroundColor3 = Color3.fromRGB(90, 110, 200),
 	Text = "🔊 Sound",
+})
+local hardButton = button(gui, {
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0, 12, 0.45, 112),
+	Size = UDim2.fromOffset(120, 46),
+	BackgroundColor3 = Color3.fromRGB(70, 70, 80),
+	Text = "💀 Hard: OFF",
+	Visible = false, -- appears after your first finish
 })
 
 -- Finish panel
@@ -1410,6 +2003,21 @@ refreshStats()
 player:GetAttributeChangedSignal("Skin"):Connect(refreshShop)
 player:GetAttributeChangedSignal("OwnedSkins"):Connect(refreshShop)
 
+local function refreshHard()
+	hardButton.Visible = player:GetAttribute("HardUnlocked") == true
+	local hard = player:GetAttribute("Hard") == true
+	hardButton.Text = hard and "💀 Hard: ON" or "💀 Hard: OFF"
+	hardButton.BackgroundColor3 = hard and Color3.fromRGB(200, 50, 60) or Color3.fromRGB(70, 70, 80)
+end
+player:GetAttributeChangedSignal("HardUnlocked"):Connect(refreshHard)
+player:GetAttributeChangedSignal("Hard"):Connect(refreshHard)
+refreshHard()
+
+hardButton.MouseButton1Click:Connect(function()
+	play("click")
+	remote:FireServer("hardMode", player:GetAttribute("Hard") ~= true)
+end)
+
 shopButton.MouseButton1Click:Connect(function()
 	play("click")
 	shop.Visible = not shop.Visible
@@ -1504,16 +2112,22 @@ course.DescendantAdded:Connect(addCoin)
 ---------------------------------------------------------------------------------------------
 local frozenTime = nil -- shows the final time after finishing
 
-remote.OnClientEvent:Connect(function(kind, a, b, c)
+remote.OnClientEvent:Connect(function(kind, a, b, c, d)
 	if kind == "start" then
 		frozenTime = nil
-		showToast("Go go go! Rescue all the pets! 🐾")
+		showToast(a and "💀 Hard Mode run! Go go go!" or "Go go go! Rescue all the pets! 🐾")
 	elseif kind == "rescued" then
 		showToast("You rescued the " .. a .. "! " .. b)
 		play("rescue")
 		confetti()
 		if c then
 			askForName(c, a, b)
+		end
+		if d then
+			-- this pet gives you a power: tell the player after the rescue message
+			task.delay(2.8, function()
+				showToast(d)
+			end)
 		end
 	elseif kind == "checkpoint" then
 		showToast("Checkpoint " .. a .. " ✅")
@@ -1527,6 +2141,14 @@ remote.OnClientEvent:Connect(function(kind, a, b, c)
 		play("finish")
 		confetti()
 		panelInfo.Text = (a and ("Your time: " .. a .. "   Best: " .. b)) or ("Best time: " .. b)
+		if c then
+			panelInfo.Text = "💀 " .. panelInfo.Text
+		end
+		if d then
+			task.delay(3, function()
+				showToast("💀 Hard Mode unlocked! Find the button on the left.")
+			end)
+		end
 		if namer.Visible then
 			finishWaiting = true -- show it after the Golden Puppy gets its name
 		else
@@ -1594,6 +2216,168 @@ RunService.RenderStepped:Connect(function()
 		end
 	end
 end)
+
+---------------------------------------------------------------------------------------------
+-- Zones: low gravity in the Moon zone, darkness and a torch in the Dark cave
+---------------------------------------------------------------------------------------------
+local zones = {}
+local function addZone(d)
+	if d:IsA("BasePart") and d:GetAttribute("Zone") then
+		table.insert(zones, d)
+	end
+end
+for _, d in ipairs(course:GetDescendants()) do
+	addZone(d)
+end
+course.DescendantAdded:Connect(addZone)
+
+local function inside(part, position)
+	local p = part.CFrame:PointToObjectSpace(position)
+	local half = part.Size / 2
+	return math.abs(p.X) <= half.X and math.abs(p.Y) <= half.Y and math.abs(p.Z) <= half.Z
+end
+
+local MOON_LIFT = 0.65 -- the Moon zone takes away this much of gravity
+local moonForce = nil
+local torch = nil
+local darkNow = false
+local savedLight = nil
+
+local function setDark(on)
+	if on == darkNow then
+		return
+	end
+	darkNow = on
+	local atmosphere = Lighting:FindFirstChildOfClass("Atmosphere")
+	if on then
+		savedLight = {
+			Brightness = Lighting.Brightness,
+			ClockTime = Lighting.ClockTime,
+			Ambient = Lighting.Ambient,
+			OutdoorAmbient = Lighting.OutdoorAmbient,
+			ExposureCompensation = Lighting.ExposureCompensation,
+			atmosphere = atmosphere and { Density = atmosphere.Density, Color = atmosphere.Color, Decay = atmosphere.Decay } or nil,
+		}
+		local info = TweenInfo.new(0.8)
+		TweenService:Create(Lighting, info, {
+			Brightness = 0,
+			ClockTime = 0,
+			Ambient = Color3.fromRGB(20, 15, 35),
+			OutdoorAmbient = Color3.fromRGB(20, 15, 35),
+			ExposureCompensation = -1,
+		}):Play()
+		if atmosphere then
+			TweenService:Create(atmosphere, info, { Density = 0.6, Color = Color3.fromRGB(10, 8, 20), Decay = Color3.fromRGB(10, 8, 20) }):Play()
+		end
+	elseif savedLight then
+		local info = TweenInfo.new(0.8)
+		TweenService:Create(Lighting, info, {
+			Brightness = savedLight.Brightness,
+			ClockTime = savedLight.ClockTime,
+			Ambient = savedLight.Ambient,
+			OutdoorAmbient = savedLight.OutdoorAmbient,
+			ExposureCompensation = savedLight.ExposureCompensation,
+		}):Play()
+		if atmosphere and savedLight.atmosphere then
+			TweenService:Create(atmosphere, info, savedLight.atmosphere):Play()
+		end
+	end
+end
+
+RunService.Heartbeat:Connect(function()
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local inMoon, inDark = false, false
+	if hrp then
+		for _, z in ipairs(zones) do
+			if inside(z, hrp.Position) then
+				local kind = z:GetAttribute("Zone")
+				inMoon = inMoon or kind == "moon"
+				inDark = inDark or kind == "dark"
+			end
+		end
+	end
+
+	-- low gravity: push up on the character with part of its weight
+	if hrp and inMoon then
+		if not moonForce or moonForce.Parent ~= hrp then
+			local attachment = Instance.new("Attachment")
+			attachment.Name = "MoonAttachment"
+			attachment.Parent = hrp
+			moonForce = Instance.new("VectorForce")
+			moonForce.Name = "MoonGravity"
+			moonForce.Attachment0 = attachment
+			moonForce.RelativeTo = Enum.ActuatorRelativeTo.World
+			moonForce.ApplyAtCenterOfMass = true
+			moonForce.Parent = hrp
+		end
+		moonForce.Force = Vector3.new(0, hrp.AssemblyMass * workspace.Gravity * MOON_LIFT, 0)
+		moonForce.Enabled = true
+	elseif moonForce then
+		moonForce.Enabled = false
+	end
+
+	-- dark cave: dim the world and switch on a torch
+	setDark(hrp ~= nil and inDark)
+	if hrp and inDark then
+		if not torch or torch.Parent ~= hrp then
+			torch = Instance.new("PointLight")
+			torch.Name = "Torch"
+			torch.Range = 22
+			torch.Brightness = 5
+			torch.Color = Color3.fromRGB(255, 220, 160)
+			torch.Shadows = true
+			torch.Parent = hrp
+		end
+		torch.Enabled = true
+	elseif torch then
+		torch.Enabled = false
+	end
+end)
+
+---------------------------------------------------------------------------------------------
+-- Golden Puppy power: jump again while in the air
+---------------------------------------------------------------------------------------------
+local usedDoubleJump = false
+local lastJumpRequest = 0
+
+local function petCount()
+	local pets = stats:FindFirstChild("Pets")
+	return pets and pets.Value or 0
+end
+
+UserInputService.JumpRequest:Connect(function()
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hum or not hrp or petCount() < DOUBLE_JUMP_PET then
+		return
+	end
+	if os.clock() - lastJumpRequest < 0.2 then
+		return -- one key press fires this more than once
+	end
+	lastJumpRequest = os.clock()
+	if hum:GetState() == Enum.HumanoidStateType.Freefall and not usedDoubleJump then
+		usedDoubleJump = true
+		local v = hrp.AssemblyLinearVelocity
+		hrp.AssemblyLinearVelocity = Vector3.new(v.X, 50, v.Z)
+		play("boing")
+	end
+end)
+
+local function watchLanding(char)
+	local hum = char:WaitForChild("Humanoid")
+	usedDoubleJump = false
+	hum.StateChanged:Connect(function(_, new)
+		if new == Enum.HumanoidStateType.Landed or new == Enum.HumanoidStateType.Running then
+			usedDoubleJump = false
+		end
+	end)
+end
+if player.Character then
+	task.spawn(watchLanding, player.Character)
+end
+player.CharacterAdded:Connect(watchLanding)
 
 ---------------------------------------------------------------------------------------------
 -- Jump pads: the player's own computer controls its character, so the launch happens here

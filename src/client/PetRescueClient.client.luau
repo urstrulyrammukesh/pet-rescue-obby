@@ -1,7 +1,9 @@
 -- Pet Rescue Obby: player script
 -- Shows the HUD (stage, pets, coins, timer), pop-up messages and confetti, the "Play again"
--- button, the pet shop, the box for naming a rescued pet, sounds and music, spinning coins
--- and rainbow pets, and makes jump pads launch your character.
+-- button, the pet shop, the Hard Mode switch, the box for naming a rescued pet, sounds and
+-- music, spinning coins and rainbow pets. It also runs things that happen on your own
+-- computer: jump pads, the Golden Puppy's double jump, low gravity in the Moon zone and
+-- the torch in the Dark cave.
 -- Goes in StarterPlayer > StarterPlayerScripts (the place file already has it there).
 
 local Players = game:GetService("Players")
@@ -10,14 +12,17 @@ local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SoundService = game:GetService("SoundService")
 local HttpService = game:GetService("HttpService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
 
 local player = Players.LocalPlayer
 local remote = ReplicatedStorage:WaitForChild("ObbyEvent")
 local course = workspace:WaitForChild("Course")
 local stats = player:WaitForChild("leaderstats")
 
-local TOTAL = course:GetAttribute("TotalStages") or 9
-local PET_COUNT = course:GetAttribute("PetCount") or 8
+local TOTAL = course:GetAttribute("TotalStages") or 13
+local PET_COUNT = course:GetAttribute("PetCount") or 12
+local DOUBLE_JUMP_PET = course:GetAttribute("DoubleJumpPet") or PET_COUNT
 local NAME_LIMIT = 20
 local SKINS = HttpService:JSONDecode(remote:GetAttribute("Skins") or "[]")
 
@@ -147,6 +152,14 @@ local muteButton = button(gui, {
 	Size = UDim2.fromOffset(120, 46),
 	BackgroundColor3 = Color3.fromRGB(90, 110, 200),
 	Text = "🔊 Sound",
+})
+local hardButton = button(gui, {
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0, 12, 0.45, 112),
+	Size = UDim2.fromOffset(120, 46),
+	BackgroundColor3 = Color3.fromRGB(70, 70, 80),
+	Text = "💀 Hard: OFF",
+	Visible = false, -- appears after your first finish
 })
 
 -- Finish panel
@@ -398,6 +411,21 @@ refreshStats()
 player:GetAttributeChangedSignal("Skin"):Connect(refreshShop)
 player:GetAttributeChangedSignal("OwnedSkins"):Connect(refreshShop)
 
+local function refreshHard()
+	hardButton.Visible = player:GetAttribute("HardUnlocked") == true
+	local hard = player:GetAttribute("Hard") == true
+	hardButton.Text = hard and "💀 Hard: ON" or "💀 Hard: OFF"
+	hardButton.BackgroundColor3 = hard and Color3.fromRGB(200, 50, 60) or Color3.fromRGB(70, 70, 80)
+end
+player:GetAttributeChangedSignal("HardUnlocked"):Connect(refreshHard)
+player:GetAttributeChangedSignal("Hard"):Connect(refreshHard)
+refreshHard()
+
+hardButton.MouseButton1Click:Connect(function()
+	play("click")
+	remote:FireServer("hardMode", player:GetAttribute("Hard") ~= true)
+end)
+
 shopButton.MouseButton1Click:Connect(function()
 	play("click")
 	shop.Visible = not shop.Visible
@@ -492,16 +520,22 @@ course.DescendantAdded:Connect(addCoin)
 ---------------------------------------------------------------------------------------------
 local frozenTime = nil -- shows the final time after finishing
 
-remote.OnClientEvent:Connect(function(kind, a, b, c)
+remote.OnClientEvent:Connect(function(kind, a, b, c, d)
 	if kind == "start" then
 		frozenTime = nil
-		showToast("Go go go! Rescue all the pets! 🐾")
+		showToast(a and "💀 Hard Mode run! Go go go!" or "Go go go! Rescue all the pets! 🐾")
 	elseif kind == "rescued" then
 		showToast("You rescued the " .. a .. "! " .. b)
 		play("rescue")
 		confetti()
 		if c then
 			askForName(c, a, b)
+		end
+		if d then
+			-- this pet gives you a power: tell the player after the rescue message
+			task.delay(2.8, function()
+				showToast(d)
+			end)
 		end
 	elseif kind == "checkpoint" then
 		showToast("Checkpoint " .. a .. " ✅")
@@ -515,6 +549,14 @@ remote.OnClientEvent:Connect(function(kind, a, b, c)
 		play("finish")
 		confetti()
 		panelInfo.Text = (a and ("Your time: " .. a .. "   Best: " .. b)) or ("Best time: " .. b)
+		if c then
+			panelInfo.Text = "💀 " .. panelInfo.Text
+		end
+		if d then
+			task.delay(3, function()
+				showToast("💀 Hard Mode unlocked! Find the button on the left.")
+			end)
+		end
 		if namer.Visible then
 			finishWaiting = true -- show it after the Golden Puppy gets its name
 		else
@@ -582,6 +624,168 @@ RunService.RenderStepped:Connect(function()
 		end
 	end
 end)
+
+---------------------------------------------------------------------------------------------
+-- Zones: low gravity in the Moon zone, darkness and a torch in the Dark cave
+---------------------------------------------------------------------------------------------
+local zones = {}
+local function addZone(d)
+	if d:IsA("BasePart") and d:GetAttribute("Zone") then
+		table.insert(zones, d)
+	end
+end
+for _, d in ipairs(course:GetDescendants()) do
+	addZone(d)
+end
+course.DescendantAdded:Connect(addZone)
+
+local function inside(part, position)
+	local p = part.CFrame:PointToObjectSpace(position)
+	local half = part.Size / 2
+	return math.abs(p.X) <= half.X and math.abs(p.Y) <= half.Y and math.abs(p.Z) <= half.Z
+end
+
+local MOON_LIFT = 0.65 -- the Moon zone takes away this much of gravity
+local moonForce = nil
+local torch = nil
+local darkNow = false
+local savedLight = nil
+
+local function setDark(on)
+	if on == darkNow then
+		return
+	end
+	darkNow = on
+	local atmosphere = Lighting:FindFirstChildOfClass("Atmosphere")
+	if on then
+		savedLight = {
+			Brightness = Lighting.Brightness,
+			ClockTime = Lighting.ClockTime,
+			Ambient = Lighting.Ambient,
+			OutdoorAmbient = Lighting.OutdoorAmbient,
+			ExposureCompensation = Lighting.ExposureCompensation,
+			atmosphere = atmosphere and { Density = atmosphere.Density, Color = atmosphere.Color, Decay = atmosphere.Decay } or nil,
+		}
+		local info = TweenInfo.new(0.8)
+		TweenService:Create(Lighting, info, {
+			Brightness = 0,
+			ClockTime = 0,
+			Ambient = Color3.fromRGB(20, 15, 35),
+			OutdoorAmbient = Color3.fromRGB(20, 15, 35),
+			ExposureCompensation = -1,
+		}):Play()
+		if atmosphere then
+			TweenService:Create(atmosphere, info, { Density = 0.6, Color = Color3.fromRGB(10, 8, 20), Decay = Color3.fromRGB(10, 8, 20) }):Play()
+		end
+	elseif savedLight then
+		local info = TweenInfo.new(0.8)
+		TweenService:Create(Lighting, info, {
+			Brightness = savedLight.Brightness,
+			ClockTime = savedLight.ClockTime,
+			Ambient = savedLight.Ambient,
+			OutdoorAmbient = savedLight.OutdoorAmbient,
+			ExposureCompensation = savedLight.ExposureCompensation,
+		}):Play()
+		if atmosphere and savedLight.atmosphere then
+			TweenService:Create(atmosphere, info, savedLight.atmosphere):Play()
+		end
+	end
+end
+
+RunService.Heartbeat:Connect(function()
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local inMoon, inDark = false, false
+	if hrp then
+		for _, z in ipairs(zones) do
+			if inside(z, hrp.Position) then
+				local kind = z:GetAttribute("Zone")
+				inMoon = inMoon or kind == "moon"
+				inDark = inDark or kind == "dark"
+			end
+		end
+	end
+
+	-- low gravity: push up on the character with part of its weight
+	if hrp and inMoon then
+		if not moonForce or moonForce.Parent ~= hrp then
+			local attachment = Instance.new("Attachment")
+			attachment.Name = "MoonAttachment"
+			attachment.Parent = hrp
+			moonForce = Instance.new("VectorForce")
+			moonForce.Name = "MoonGravity"
+			moonForce.Attachment0 = attachment
+			moonForce.RelativeTo = Enum.ActuatorRelativeTo.World
+			moonForce.ApplyAtCenterOfMass = true
+			moonForce.Parent = hrp
+		end
+		moonForce.Force = Vector3.new(0, hrp.AssemblyMass * workspace.Gravity * MOON_LIFT, 0)
+		moonForce.Enabled = true
+	elseif moonForce then
+		moonForce.Enabled = false
+	end
+
+	-- dark cave: dim the world and switch on a torch
+	setDark(hrp ~= nil and inDark)
+	if hrp and inDark then
+		if not torch or torch.Parent ~= hrp then
+			torch = Instance.new("PointLight")
+			torch.Name = "Torch"
+			torch.Range = 22
+			torch.Brightness = 5
+			torch.Color = Color3.fromRGB(255, 220, 160)
+			torch.Shadows = true
+			torch.Parent = hrp
+		end
+		torch.Enabled = true
+	elseif torch then
+		torch.Enabled = false
+	end
+end)
+
+---------------------------------------------------------------------------------------------
+-- Golden Puppy power: jump again while in the air
+---------------------------------------------------------------------------------------------
+local usedDoubleJump = false
+local lastJumpRequest = 0
+
+local function petCount()
+	local pets = stats:FindFirstChild("Pets")
+	return pets and pets.Value or 0
+end
+
+UserInputService.JumpRequest:Connect(function()
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hum or not hrp or petCount() < DOUBLE_JUMP_PET then
+		return
+	end
+	if os.clock() - lastJumpRequest < 0.2 then
+		return -- one key press fires this more than once
+	end
+	lastJumpRequest = os.clock()
+	if hum:GetState() == Enum.HumanoidStateType.Freefall and not usedDoubleJump then
+		usedDoubleJump = true
+		local v = hrp.AssemblyLinearVelocity
+		hrp.AssemblyLinearVelocity = Vector3.new(v.X, 50, v.Z)
+		play("boing")
+	end
+end)
+
+local function watchLanding(char)
+	local hum = char:WaitForChild("Humanoid")
+	usedDoubleJump = false
+	hum.StateChanged:Connect(function(_, new)
+		if new == Enum.HumanoidStateType.Landed or new == Enum.HumanoidStateType.Running then
+			usedDoubleJump = false
+		end
+	end)
+end
+if player.Character then
+	task.spawn(watchLanding, player.Character)
+end
+player.CharacterAdded:Connect(watchLanding)
 
 ---------------------------------------------------------------------------------------------
 -- Jump pads: the player's own computer controls its character, so the launch happens here
