@@ -1,0 +1,55 @@
+# 🐾 Pet Rescue Obby
+
+![Pet Rescue Obby](store-art/thumbnail_1920x1080.png)
+
+**▶ Play it on Roblox: <https://www.roblox.com/games/92687375362911/Pet-rescue-obby>**
+
+A colourful, easy obstacle course for players of every age. Eight cute pets are stuck at the end of eight stages; reach each one to rescue it, and it follows you for the rest of the game.
+
+My first Roblox game. The whole course is built from code when the server starts (no hand-placed parts), written in Luau.
+
+## The stages
+
+| # | Stage | What you do | Pet you rescue |
+|---|-------|-------------|----------------|
+| 1 | Stepping stones | hop across yellow stones | 🐶 Puppy |
+| 2 | Slime path | walk a zig-zag pink path over green slime | 🐱 Kitten |
+| 3 | Moving platforms | ride blue platforms that slide side to side | 🐰 Bunny |
+| 4 | Fading tiles | purple tiles fade away after you step on them | 🐼 Panda |
+| 5 | Spinning bar | jump over the red bar as it sweeps round | 🐥 Duckling |
+| 6 | Jump pad | the glowing blue pad throws you up to a ledge | 🐷 Piglet |
+| 7 | Ladder | climb the orange ladder | 🐧 Penguin |
+| 8 | Sky stairs | jump up the floating stairs to the finish | 🌟 Golden Puppy |
+
+Also in the game:
+- checkpoints: fall in the slime and you come back at your last stage;
+- rescued pets hop along behind you in a line;
+- a speedrun timer, best time, stage and pet count on the leaderboard;
+- confetti, pop-up messages and a **Play again** button at the finish;
+- progress saving with DataStores (once the game is published, see below). If loading a player's progress fails, the game does not save over it, so a short Roblox outage can't wipe anyone's stages or pets.
+
+## How to open it
+
+1. Install **Roblox Studio** (free) from <https://create.roblox.com/> and sign in.
+2. In Studio: **File → Open from File…** and choose `PetRescueObby.rbxlx`.
+3. Press **Play** (F5). The course is built automatically when the game starts.
+
+To publish: **File → Publish to Roblox**. To let it save progress, open **Game Settings → Security** and turn on **Enable Studio Access to API Services** (saving works in the published game without this; the setting is only for testing saving inside Studio).
+
+## Project layout
+
+```
+src/server/PetRescueServer.server.luau   builds the course, checkpoints, pets, timer, saving
+src/client/PetRescueClient.client.luau   HUD, messages, confetti, Play again, jump pads
+build.py                                 makes PetRescueObby.rbxlx from the two scripts
+tools/check_luau.py                      quick block/bracket check of the scripts
+store-art/                               game thumbnail (1920×1080) and icon (512×512)
+```
+
+After editing a script, run `python3 build.py` and reopen the place file. (If you later use Rojo, the `src` file names already follow its `.server.luau` / `.client.luau` convention.)
+
+## Easy things to change
+
+- **Difficulty:** gaps and sizes are in the `stage...` functions in the server script; `speed = 1.1` is the spinning bar's speed; `Vector3.new(0, 95, 28)` is the jump pad's push.
+- **Pets:** the `PETS` list at the top of the server script (name, emoji, colours). Add a pet and a stage to make the course longer.
+- **Colours:** the `C` table at the top of the server script.

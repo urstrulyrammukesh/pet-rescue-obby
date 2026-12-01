@@ -1,0 +1,4 @@
+.DS_Store
+# full-size originals of the store art (the resized copies are committed)
+store-art/thumbnail.png
+store-art/icon.png
