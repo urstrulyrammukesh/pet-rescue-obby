@@ -19,14 +19,18 @@ My first Roblox game. The whole course is built from code when the server starts
 | 5 | Spinning bar | jump over the red bar as it sweeps round | 🐥 Duckling |
 | 6 | Jump pad | the glowing blue pad throws you up to a ledge | 🐷 Piglet |
 | 7 | Ladder | climb the orange ladder | 🐧 Penguin |
-| 8 | Sky stairs | jump up the floating stairs to the finish | 🌟 Golden Puppy |
+| 8 | Sky stairs | jump up the floating stairs to the finish (big steps, close together) | 🌟 Golden Puppy |
 
 Also in the game:
 - checkpoints: fall in the slime and you come back at your last stage;
-- rescued pets hop along behind you in a line;
+- rescued pets hop along behind you in a line, and you can **give each pet a name** (checked by Roblox's text filter before anyone sees it);
+- **36 coins** spread over the stages (some in tricky spots: inside the spinning bar's circle, in the air above the jump pad, up the ladder);
+- a **Pet Shop** where coins buy skins for all your pets: Rainbow 🌈 (50), Neon ⚡ (100), Galaxy 🌌 (200), All Gold ✨ (400);
+- a **daily reward**: 10 coins on day 1 of a streak up to 100 on day 7;
+- **sounds and music** (coins, checkpoints, rescues, jump pad, shop, finish) with a mute button;
 - a speedrun timer, best time, stage and pet count on the leaderboard;
 - confetti, pop-up messages and a **Play again** button at the finish;
-- progress saving with DataStores (once the game is published, see below). If loading a player's progress fails, the game does not save over it, so a short Roblox outage can't wipe anyone's stages or pets.
+- progress saving with DataStores (stage, pets, best time, coins, skins, pet names, daily streak) (once the game is published, see below). If loading a player's progress fails, the game does not save over it, so a short Roblox outage can't wipe anyone's stages or pets.
 
 ## How to open it
 
@@ -53,3 +57,5 @@ After editing a script, run `python3 build.py` and reopen the place file. (If yo
 - **Difficulty:** gaps and sizes are in the `stage...` functions in the server script; `speed = 1.1` is the spinning bar's speed; `Vector3.new(0, 95, 28)` is the jump pad's push.
 - **Pets:** the `PETS` list at the top of the server script (name, emoji, colours). Add a pet and a stage to make the course longer.
 - **Colours:** the `C` table at the top of the server script.
+- **Shop and rewards:** `SKINS` and `DAILY_REWARDS` near the top of the server script; coins are placed with `coin(x, y, z)` inside each `stage...` function.
+- **Sounds:** the `SOUNDS` table and `MUSIC` at the top of the player script (Roblox audio asset ids; an empty string turns a sound off).

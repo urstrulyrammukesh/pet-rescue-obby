@@ -8,6 +8,8 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local DataStoreService = game:GetService("DataStoreService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local HttpService = game:GetService("HttpService")
+local TextService = game:GetService("TextService")
 
 local BASE_Y = 30 -- height of the start platform's top surface
 
@@ -65,6 +67,25 @@ local TOTAL = #PETS + 1 -- checkpoints 1..9; checkpoint 9 is the finish
 
 course:SetAttribute("TotalStages", TOTAL)
 course:SetAttribute("PetCount", #PETS)
+
+---------------------------------------------------------------------------------------------
+-- Pet skins you can buy with coins, and the daily reward for each day of a streak
+---------------------------------------------------------------------------------------------
+local SKINS = {
+	{ id = "normal", name = "Normal", price = 0 },
+	{ id = "rainbow", name = "Rainbow 🌈", price = 50 },
+	{ id = "neon", name = "Neon ⚡", price = 100 },
+	{ id = "galaxy", name = "Galaxy 🌌", price = 200 },
+	{ id = "gold", name = "All Gold ✨", price = 400 },
+}
+local SKIN_BY_ID = {}
+for _, skin in ipairs(SKINS) do
+	SKIN_BY_ID[skin.id] = skin
+end
+remote:SetAttribute("Skins", HttpService:JSONEncode(SKINS)) -- the shop on each player's screen reads this
+
+local DAILY_REWARDS = { 10, 15, 20, 25, 30, 40, 100 } -- coins for day 1..7 of a streak
+local NAME_LIMIT = 20 -- longest pet name, in letters
 
 ---------------------------------------------------------------------------------------------
 -- Building helpers
@@ -147,8 +168,14 @@ local function buildPet(def, cf, parent)
 	local model = Instance.new("Model")
 	model.Name = def.name
 
+	local block = Enum.PartType.Block
+	local black = Color3.fromRGB(20, 20, 20)
+
 	local function piece(size, offset, color, shape)
 		local p = Instance.new("Part")
+		if color == black then
+			p.Name = "Dark" -- eyes and noses keep their colour when a skin is applied
+		end
 		p.Shape = shape or Enum.PartType.Ball
 		p.Size = size
 		p.Color = color
@@ -165,8 +192,6 @@ local function buildPet(def, cf, parent)
 		return p
 	end
 
-	local block = Enum.PartType.Block
-	local black = Color3.fromRGB(20, 20, 20)
 	local body = piece(Vector3.new(2, 2, 2), CFrame.new(0, 1, 0), def.body)
 	body.Name = "Body"
 	piece(Vector3.new(1.6, 1.6, 1.6), CFrame.new(0, 2.1, -0.9), def.body) -- head
@@ -221,12 +246,58 @@ local function buildPet(def, cf, parent)
 	return model
 end
 
+-- Paint a follower pet with a shop skin (eyes and noses stay dark)
+local function applySkin(model, skinId)
+	if skinId == "normal" or not SKIN_BY_ID[skinId] then
+		return
+	end
+	for _, p in ipairs(model:GetChildren()) do
+		if p:IsA("BasePart") and p.Name ~= "Dark" then
+			if skinId == "neon" then
+				p.Material = Enum.Material.Neon
+			elseif skinId == "galaxy" then
+				p.Material = Enum.Material.Neon
+				p.Color = Color3.fromRGB(90, 40, 170):Lerp(Color3.fromRGB(40, 90, 220), math.random())
+			elseif skinId == "gold" then
+				p.Material = Enum.Material.Foil
+				p.Color = C.gold
+			end
+		end
+	end
+	local body = model.PrimaryPart
+	if skinId == "rainbow" then
+		model:SetAttribute("Rainbow", true) -- each player's computer cycles the colours
+	elseif (skinId == "galaxy" or skinId == "gold") and body and not body:FindFirstChildOfClass("Sparkles") then
+		local sparkles = Instance.new("Sparkles")
+		sparkles.SparkleColor = skinId == "gold" and C.gold or Color3.fromRGB(180, 140, 255)
+		sparkles.Parent = body
+	end
+end
+
 ---------------------------------------------------------------------------------------------
 -- Course pieces
 ---------------------------------------------------------------------------------------------
 local checkpoints = {} -- [n] = pad part
 local movers = {} -- moving platforms
 local spinners = {} -- spinning bars
+local coins = {} -- coin parts; each player collects each coin once per run
+
+-- A gold coin floating at (x, y, z); y is the coin's centre
+local function coin(x, y, z)
+	local c = makePart({
+		Name = "Coin",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.4, 2.2, 2.2),
+		CFrame = CFrame.new(x, y, z) * CFrame.Angles(0, math.rad(90), 0),
+		Color = C.gold,
+		Material = Enum.Material.Neon,
+		CanCollide = false,
+		CastShadow = false,
+		Attrs = { CoinId = #coins + 1 },
+	})
+	table.insert(coins, c)
+	return c
+end
 
 local function checkpoint(n, z, y)
 	floor(z, z + 16, y, 18, C.white)
@@ -311,6 +382,7 @@ local function stageStones(z, y)
 	for i = 1, 6 do
 		local x = (i % 2 == 0) and 4 or -4
 		makePart({ Name = "Stone", Size = Vector3.new(6, 2, 6), CFrame = CFrame.new(x, y - 1, z + 3 + (i - 1) * 9), Color = C.stone })
+		coin(x, y + 2.5, z + 3 + (i - 1) * 9)
 	end
 	return z + 54, y
 end
@@ -328,6 +400,7 @@ local function stageSlime(z, y)
 	killer(slime)
 	local function beam(x, zc, sx, sz)
 		makePart({ Name = "Path", Size = Vector3.new(sx, 1, sz), CFrame = CFrame.new(x, y - 0.5, zc), Color = C.path })
+		coin(x, y + 2.5, zc)
 	end
 	beam(0, z + 7.5, 4, 15)
 	beam(4, z + 17, 12, 4)
@@ -341,6 +414,7 @@ end
 local function stageMovers(z, y)
 	for i = 1, 4 do
 		mover(CFrame.new(0, y - 0.5, z + 6 + (i - 1) * 12), Vector3.new(8, 1, 8), Vector3.new(8, 0, 0), 4, i * 0.9, C.mover)
+		coin(0, y + 2.5, z + 6 + (i - 1) * 12)
 	end
 	return z + 48, y
 end
@@ -357,6 +431,7 @@ local function stageTiles(z, y)
 			})
 			vanisher(tile)
 		end
+		coin(0, y + 2.5, z + 4.5 + (row - 1) * 7)
 	end
 	return z + 37, y
 end
@@ -376,6 +451,9 @@ local function stageSpinner(z, y)
 	})
 	killer(bar)
 	table.insert(spinners, { part = bar, center = center + Vector3.new(0, 0.9, 0), speed = 1.1 })
+	for _, spot in ipairs({ Vector3.new(-11, 0, -8), Vector3.new(11, 0, -8), Vector3.new(-11, 0, 8), Vector3.new(11, 0, 8) }) do
+		coin(spot.X, y + 2.5, center.Z + spot.Z)
+	end
 	return z + 32, y
 end
 
@@ -392,6 +470,8 @@ local function stageJumpPad(z, y)
 	})
 	label(pad, "Step on me! ⬆️", 5)
 	floor(z + 18, z + 30, y + 18, 18, C.grass)
+	coin(0, y + 14, z + 11)
+	coin(0, y + 20.5, z + 25)
 	return z + 30, y + 18
 end
 
@@ -399,16 +479,21 @@ end
 local function stageTruss(z, y)
 	floor(z, z + 4, y, 18, C.grass)
 	makePart({ Class = "TrussPart", Name = "Ladder", Size = Vector3.new(2, 24, 2), CFrame = CFrame.new(0, y + 12, z + 5), Color = C.truss })
+	for _, h in ipairs({ 8, 14, 20 }) do
+		coin(0, y + h, z + 3.2)
+	end
 	return z + 6, y + 24
 end
 
--- Stage 8: stairs in the sky
+-- Stage 8: stairs in the sky (big steps close together, so every jump is easy to make)
 local function stageStairs(z, y)
 	for i = 1, 7 do
-		local x = (i % 2 == 0) and 5 or -5
-		makePart({ Name = "Step", Size = Vector3.new(5, 1, 5), CFrame = CFrame.new(x, y + i * 2.5 - 0.5, z + 3.5 + (i - 1) * 7), Color = C.stair })
+		local x = (i % 2 == 0) and 3.5 or -3.5
+		local zc = z + 3.5 + (i - 1) * 6
+		makePart({ Name = "Step", Size = Vector3.new(6, 1, 6), CFrame = CFrame.new(x, y + i * 2.5 - 0.5, zc), Color = C.stair })
+		coin(x, y + i * 2.5 + 2.5, zc)
 	end
-	return z + 50, y + 17.5
+	return z + 44, y + 17.5
 end
 
 ---------------------------------------------------------------------------------------------
@@ -475,7 +560,7 @@ local function buildCourse()
 end
 
 ---------------------------------------------------------------------------------------------
--- Player data: stage, pets rescued, best time
+-- Player data: stage, pets rescued, best time, coins, skins, pet names, daily streak
 ---------------------------------------------------------------------------------------------
 local store = nil
 do
@@ -489,14 +574,41 @@ do
 	end
 end
 
-local data = {} -- [player] = { stage, pets, best, runStart, loadFailed }
+local data = {} -- [player] = { stage, pets, best, runStart, loadFailed, coins, owned, skin, names, lastDaily, streak, collected }
 local followers = {} -- [player] = { pet models }
+local lastRequest = {} -- [player] = os.clock() of the last button press, to ignore spam
 
 local function formatTime(seconds)
 	if not seconds then
 		return "--"
 	end
 	return string.format("%d:%05.2f", math.floor(seconds / 60), seconds % 60)
+end
+
+-- Saved data comes back as plain tables; keep only values that make sense
+local function cleanOwned(saved)
+	local owned = { normal = true }
+	if typeof(saved) == "table" then
+		for id, has in pairs(saved) do
+			if has == true and SKIN_BY_ID[id] then
+				owned[id] = true
+			end
+		end
+	end
+	return owned
+end
+
+local function cleanNames(saved)
+	local names = {} -- keys are "1".."8" (data stores don't like gaps in lists)
+	if typeof(saved) == "table" then
+		for i = 1, #PETS do
+			local name = saved[tostring(i)]
+			if typeof(name) == "string" and #name <= 100 then
+				names[tostring(i)] = name
+			end
+		end
+	end
+	return names
 end
 
 local function loadData(player)
@@ -525,12 +637,20 @@ local function loadData(player)
 	if stage >= TOTAL then
 		stage = 1 -- finished last time: start a new run
 	end
+	local owned = cleanOwned(saved.owned)
 	return {
 		stage = stage,
 		pets = math.clamp(tonumber(saved.pets) or 0, 0, #PETS),
 		best = tonumber(saved.best),
 		runStart = nil,
 		loadFailed = loadFailed,
+		coins = math.max(0, math.floor(tonumber(saved.coins) or 0)),
+		owned = owned,
+		skin = (typeof(saved.skin) == "string" and owned[saved.skin]) and saved.skin or "normal",
+		names = cleanNames(saved.names),
+		lastDaily = tonumber(saved.lastDaily),
+		streak = math.clamp(tonumber(saved.streak) or 0, 0, #DAILY_REWARDS),
+		collected = {}, -- coins picked up this run (not saved)
 	}
 end
 
@@ -540,7 +660,17 @@ local function saveData(player)
 		return
 	end
 	pcall(function()
-		store:SetAsync("p_" .. player.UserId, { stage = d.stage, pets = d.pets, best = d.best })
+		store:SetAsync("p_" .. player.UserId, {
+			stage = d.stage,
+			pets = d.pets,
+			best = d.best,
+			coins = d.coins,
+			owned = d.owned,
+			skin = d.skin,
+			names = d.names,
+			lastDaily = d.lastDaily,
+			streak = d.streak,
+		})
 	end)
 end
 
@@ -552,7 +682,11 @@ local function updateStats(player)
 	end
 	stats.Stage.Value = d.stage
 	stats.Pets.Value = d.pets
+	stats.Coins.Value = d.coins
 	stats.Best.Value = formatTime(d.best)
+	-- the shop on the player's screen reads these
+	player:SetAttribute("Skin", d.skin)
+	player:SetAttribute("OwnedSkins", HttpService:JSONEncode(d.owned))
 end
 
 local function refreshFollowers(player)
@@ -573,6 +707,14 @@ local function refreshFollowers(player)
 	for i = 1, d.pets do
 		local model = buildPet(PETS[i], hrp.CFrame * CFrame.new(0, -3, 4 + i), petFolder)
 		model.Name = player.Name .. "_" .. PETS[i].name
+		applySkin(model, d.skin)
+		local name = d.names[tostring(i)]
+		if name then
+			-- only pets you named get a tag; sized in studs so tags shrink with distance
+			local tag = label(model.PrimaryPart, name, 3)
+			tag.Size = UDim2.new(4, 0, 0.9, 0)
+			tag.MaxDistance = 50
+		end
 		table.insert(list, model)
 	end
 end
@@ -615,7 +757,7 @@ local function onCheckpoint(n, hit)
 	if rescuedIndex > d.pets then
 		d.pets = rescuedIndex
 		refreshFollowers(player)
-		remote:FireClient(player, "rescued", PETS[rescuedIndex].name, PETS[rescuedIndex].emoji)
+		remote:FireClient(player, "rescued", PETS[rescuedIndex].name, PETS[rescuedIndex].emoji, rescuedIndex)
 	else
 		remote:FireClient(player, "checkpoint", n)
 	end
@@ -636,6 +778,39 @@ local function onCheckpoint(n, hit)
 	updateStats(player)
 end
 
+local function onCoin(id, hit)
+	local char, hum = characterFrom(hit)
+	if not hum or hum.Health <= 0 then
+		return
+	end
+	local player = Players:GetPlayerFromCharacter(char)
+	local d = player and data[player]
+	if not d or d.collected[id] then
+		return
+	end
+	d.collected[id] = true
+	d.coins += 1
+	updateStats(player)
+	remote:FireClient(player, "coin", id)
+end
+
+-- Coins for coming back on a new day: a longer streak gives more, up to day 7
+local function giveDailyReward(player, d)
+	local today = math.floor(os.time() / 86400)
+	if d.lastDaily == today then
+		return
+	end
+	if d.lastDaily == today - 1 and d.streak < #DAILY_REWARDS then
+		d.streak += 1
+	else
+		d.streak = 1 -- missed a day, or finished a 7-day streak: start again
+	end
+	d.lastDaily = today
+	local reward = DAILY_REWARDS[d.streak]
+	d.coins += reward
+	remote:FireClient(player, "daily", d.streak, reward)
+end
+
 local function onPlayerAdded(player)
 	local stats = Instance.new("Folder")
 	stats.Name = "leaderstats"
@@ -646,6 +821,9 @@ local function onPlayerAdded(player)
 	local pets = Instance.new("IntValue")
 	pets.Name = "Pets"
 	pets.Parent = stats
+	local coinValue = Instance.new("IntValue")
+	coinValue.Name = "Coins"
+	coinValue.Parent = stats
 	local best = Instance.new("StringValue")
 	best.Name = "Best"
 	best.Value = "--"
@@ -664,6 +842,9 @@ local function onPlayerAdded(player)
 		return -- left while loading
 	end
 	data[player] = loaded
+	if not loaded.loadFailed then
+		giveDailyReward(player, loaded)
+	end
 	updateStats(player)
 	if player.Character then
 		sendToCheckpoint(player)
@@ -671,17 +852,74 @@ local function onPlayerAdded(player)
 	end
 end
 
-remote.OnServerEvent:Connect(function(player, action)
+local function trim(text)
+	text = string.gsub(text, "^%s+", "")
+	text = string.gsub(text, "%s+$", "")
+	return text
+end
+
+remote.OnServerEvent:Connect(function(player, action, a, b)
 	local d = data[player]
 	if not d then
 		return
 	end
+	local now = os.clock()
+	if lastRequest[player] and now - lastRequest[player] < 0.4 then
+		return -- ignore button spam
+	end
+	lastRequest[player] = now
+
 	if action == "restart" then
 		d.stage = 1
 		d.runStart = nil
+		d.collected = {}
 		player:SetAttribute("RunStart", nil)
 		updateStats(player)
+		remote:FireClient(player, "coinsReset")
 		player:LoadCharacter()
+	elseif action == "buy" then
+		-- buy a skin (or just wear it if you already own it)
+		local skin = typeof(a) == "string" and SKIN_BY_ID[a]
+		if not skin then
+			return
+		end
+		if not d.owned[skin.id] then
+			if d.coins < skin.price then
+				remote:FireClient(player, "toast", "You need " .. (skin.price - d.coins) .. " more coins 💰")
+				return
+			end
+			d.coins -= skin.price
+			d.owned[skin.id] = true
+			remote:FireClient(player, "bought", skin.name)
+		end
+		d.skin = skin.id
+		updateStats(player)
+		refreshFollowers(player)
+	elseif action == "namePet" then
+		-- give a rescued pet a name; Roblox's filter checks it before anyone sees it
+		local index = tonumber(a)
+		if not index or index ~= math.floor(index) or index < 1 or index > d.pets or typeof(b) ~= "string" then
+			return
+		end
+		local text = trim(b)
+		local length = utf8.len(text)
+		if not length or length < 1 or length > NAME_LIMIT then
+			return
+		end
+		local ok, filtered = pcall(function()
+			local result = TextService:FilterStringAsync(text, player.UserId)
+			return result:GetNonChatStringForBroadcastAsync()
+		end)
+		if not ok then
+			remote:FireClient(player, "toast", "Couldn't check that name, please try again")
+			return
+		end
+		if data[player] ~= d then
+			return -- left while the name was being checked
+		end
+		d.names[tostring(index)] = filtered
+		refreshFollowers(player)
+		remote:FireClient(player, "toast", PETS[index].emoji .. " Say hi to " .. filtered .. "!")
 	end
 end)
 
@@ -693,6 +931,12 @@ buildCourse()
 for n, pad in ipairs(checkpoints) do
 	pad.Touched:Connect(function(hit)
 		onCheckpoint(n, hit)
+	end)
+end
+
+for id, c in ipairs(coins) do
+	c.Touched:Connect(function(hit)
+		onCoin(id, hit)
 	end)
 end
 
@@ -711,6 +955,7 @@ Players.PlayerRemoving:Connect(function(player)
 	end
 	followers[player] = nil
 	data[player] = nil
+	lastRequest[player] = nil
 end)
 
 game:BindToClose(function()

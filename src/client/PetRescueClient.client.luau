@@ -1,12 +1,15 @@
 -- Pet Rescue Obby: player script
--- Shows the HUD (stage, pets, timer), pop-up messages and confetti, the "Play again"
--- button, and makes jump pads launch your character.
+-- Shows the HUD (stage, pets, coins, timer), pop-up messages and confetti, the "Play again"
+-- button, the pet shop, the box for naming a rescued pet, sounds and music, spinning coins
+-- and rainbow pets, and makes jump pads launch your character.
 -- Goes in StarterPlayer > StarterPlayerScripts (the place file already has it there).
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local SoundService = game:GetService("SoundService")
+local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 local remote = ReplicatedStorage:WaitForChild("ObbyEvent")
@@ -15,6 +18,54 @@ local stats = player:WaitForChild("leaderstats")
 
 local TOTAL = course:GetAttribute("TotalStages") or 9
 local PET_COUNT = course:GetAttribute("PetCount") or 8
+local NAME_LIMIT = 20
+local SKINS = HttpService:JSONDecode(remote:GetAttribute("Skins") or "[]")
+
+---------------------------------------------------------------------------------------------
+-- Sounds (Roblox audio asset ids; leave one empty to turn that sound off)
+---------------------------------------------------------------------------------------------
+local SOUNDS = {
+	coin = "rbxassetid://113730061669739", -- Coin Pickup
+	checkpoint = "rbxassetid://90618709727045", -- RevealSmall
+	rescue = "rbxassetid://77566342592571", -- magical UI
+	finish = "rbxassetid://1840076509", -- Through the Roof (sting), APM Music
+	boing = "rbxassetid://2772396665", -- Cartoon Jump Sound - BOING
+	buy = "rbxassetid://134810204798705", -- Cash Register
+	click = "rbxassetid://88442833509532", -- ui-simple-button-click
+}
+local MUSIC = "rbxassetid://1847696190" -- Happy Travelling, APM Music
+local SOUND_VOLUME = { coin = 0.5, checkpoint = 0.6, rescue = 0.7, finish = 0.7, boing = 0.6, buy = 0.6, click = 0.4 }
+
+local muted = false
+local soundObjects = {}
+
+local function play(name)
+	local id = SOUNDS[name]
+	if muted or not id or id == "" then
+		return
+	end
+	local sound = soundObjects[name]
+	if not sound then
+		sound = Instance.new("Sound")
+		sound.Name = "Sfx_" .. name
+		sound.SoundId = id
+		sound.Volume = SOUND_VOLUME[name] or 0.5
+		sound.Parent = SoundService
+		soundObjects[name] = sound
+	end
+	SoundService:PlayLocalSound(sound)
+end
+
+local music = nil
+if MUSIC ~= "" then
+	music = Instance.new("Sound")
+	music.Name = "Music"
+	music.SoundId = MUSIC
+	music.Looped = true
+	music.Volume = 0.25
+	music.Parent = SoundService
+	music:Play()
+end
 
 ---------------------------------------------------------------------------------------------
 -- HUD
@@ -44,18 +95,33 @@ local function text(parent, props)
 	return t
 end
 
+local function button(parent, props)
+	local b = Instance.new("TextButton")
+	b.Font = Enum.Font.FredokaOne
+	b.TextScaled = true
+	b.TextColor3 = Color3.new(1, 1, 1)
+	b.AutoButtonColor = true
+	for key, value in pairs(props) do
+		b[key] = value
+	end
+	b.Parent = parent
+	corner(b, 12)
+	return b
+end
+
 local bar = Instance.new("Frame")
 bar.AnchorPoint = Vector2.new(0.5, 0)
 bar.Position = UDim2.new(0.5, 0, 0, 8)
-bar.Size = UDim2.fromOffset(440, 54)
+bar.Size = UDim2.fromOffset(560, 54)
 bar.BackgroundColor3 = Color3.fromRGB(40, 30, 70)
 bar.BackgroundTransparency = 0.15
 bar.Parent = gui
 corner(bar, 16)
 
-local stageLabel = text(bar, { Position = UDim2.fromScale(0.03, 0.15), Size = UDim2.fromScale(0.3, 0.7), Text = "Stage 1" })
-local petsLabel = text(bar, { Position = UDim2.fromScale(0.35, 0.15), Size = UDim2.fromScale(0.3, 0.7), Text = "🐾 0/" .. PET_COUNT })
-local timerLabel = text(bar, { Position = UDim2.fromScale(0.67, 0.15), Size = UDim2.fromScale(0.3, 0.7), Text = "⏱ 0:00.00" })
+local stageLabel = text(bar, { Position = UDim2.fromScale(0.02, 0.15), Size = UDim2.fromScale(0.23, 0.7), Text = "Stage 1" })
+local petsLabel = text(bar, { Position = UDim2.fromScale(0.26, 0.15), Size = UDim2.fromScale(0.22, 0.7), Text = "🐾 0/" .. PET_COUNT })
+local coinsLabel = text(bar, { Position = UDim2.fromScale(0.49, 0.15), Size = UDim2.fromScale(0.22, 0.7), Text = "💰 0", TextColor3 = Color3.fromRGB(255, 220, 90) })
+local timerLabel = text(bar, { Position = UDim2.fromScale(0.73, 0.15), Size = UDim2.fromScale(0.25, 0.7), Text = "⏱ 0:00.00" })
 
 local toast = text(gui, {
 	AnchorPoint = Vector2.new(0.5, 0),
@@ -67,6 +133,23 @@ local toast = text(gui, {
 	TextColor3 = Color3.fromRGB(255, 230, 120),
 })
 
+-- Side buttons: shop and sound on/off
+local shopButton = button(gui, {
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0, 12, 0.45, 0),
+	Size = UDim2.fromOffset(120, 46),
+	BackgroundColor3 = Color3.fromRGB(255, 150, 60),
+	Text = "🛒 Shop",
+})
+local muteButton = button(gui, {
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0, 12, 0.45, 56),
+	Size = UDim2.fromOffset(120, 46),
+	BackgroundColor3 = Color3.fromRGB(90, 110, 200),
+	Text = "🔊 Sound",
+})
+
+-- Finish panel
 local panel = Instance.new("Frame")
 panel.AnchorPoint = Vector2.new(0.5, 0.5)
 panel.Position = UDim2.fromScale(0.5, 0.5)
@@ -76,7 +159,7 @@ panel.Visible = false
 panel.Parent = gui
 corner(panel, 20)
 
-local panelTitle = text(panel, {
+text(panel, {
 	Position = UDim2.fromScale(0.05, 0.06),
 	Size = UDim2.fromScale(0.9, 0.28),
 	Text = "🏆 You did it!",
@@ -88,18 +171,123 @@ local panelInfo = text(panel, {
 	Text = "",
 	TextColor3 = Color3.fromRGB(60, 60, 80),
 })
+local playAgain = button(panel, {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.fromScale(0.5, 0.66),
+	Size = UDim2.fromScale(0.6, 0.24),
+	BackgroundColor3 = Color3.fromRGB(80, 200, 120),
+	Text = "Play again",
+})
 
-local playAgain = Instance.new("TextButton")
-playAgain.AnchorPoint = Vector2.new(0.5, 0)
-playAgain.Position = UDim2.fromScale(0.5, 0.66)
-playAgain.Size = UDim2.fromScale(0.6, 0.24)
-playAgain.BackgroundColor3 = Color3.fromRGB(80, 200, 120)
-playAgain.Font = Enum.Font.FredokaOne
-playAgain.TextScaled = true
-playAgain.TextColor3 = Color3.new(1, 1, 1)
-playAgain.Text = "Play again"
-playAgain.Parent = panel
-corner(playAgain, 14)
+-- Shop panel
+local shop = Instance.new("Frame")
+shop.AnchorPoint = Vector2.new(0.5, 0.5)
+shop.Position = UDim2.fromScale(0.5, 0.5)
+shop.Size = UDim2.fromOffset(420, 360)
+shop.BackgroundColor3 = Color3.fromRGB(255, 245, 230)
+shop.Visible = false
+shop.Parent = gui
+corner(shop, 20)
+
+text(shop, {
+	Position = UDim2.new(0, 16, 0, 10),
+	Size = UDim2.new(1, -80, 0, 44),
+	Text = "🛒 Pet Shop",
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Color3.fromRGB(90, 50, 160),
+})
+local shopClose = button(shop, {
+	Position = UDim2.new(1, -54, 0, 12),
+	Size = UDim2.fromOffset(40, 40),
+	BackgroundColor3 = Color3.fromRGB(230, 90, 90),
+	Text = "X",
+})
+local shopCoins = text(shop, {
+	Position = UDim2.new(0, 16, 0, 56),
+	Size = UDim2.new(1, -32, 0, 26),
+	Text = "",
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = Color3.fromRGB(200, 140, 0),
+})
+local shopList = Instance.new("Frame")
+shopList.BackgroundTransparency = 1
+shopList.Position = UDim2.new(0, 16, 0, 90)
+shopList.Size = UDim2.new(1, -32, 1, -104)
+shopList.Parent = shop
+local listLayout = Instance.new("UIListLayout")
+listLayout.Padding = UDim.new(0, 8)
+listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+listLayout.Parent = shopList
+
+local shopRows = {} -- [skin id] = buy button
+for i, skin in ipairs(SKINS) do
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, 0, 0, 44)
+	row.BackgroundColor3 = Color3.fromRGB(240, 228, 210)
+	row.LayoutOrder = i
+	row.Parent = shopList
+	corner(row, 10)
+	text(row, {
+		Position = UDim2.new(0, 12, 0, 6),
+		Size = UDim2.new(0.55, 0, 1, -12),
+		Text = skin.name,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = Color3.fromRGB(60, 60, 80),
+	})
+	local buy = button(row, {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -6, 0.5, 0),
+		Size = UDim2.new(0.38, 0, 1, -10),
+		BackgroundColor3 = Color3.fromRGB(80, 170, 240),
+		Text = "",
+	})
+	buy.MouseButton1Click:Connect(function()
+		play("click")
+		remote:FireServer("buy", skin.id)
+	end)
+	shopRows[skin.id] = buy
+end
+
+-- "Name your pet" box
+local namer = Instance.new("Frame")
+namer.AnchorPoint = Vector2.new(0.5, 0.5)
+namer.Position = UDim2.fromScale(0.5, 0.62)
+namer.Size = UDim2.fromOffset(400, 190)
+namer.BackgroundColor3 = Color3.fromRGB(255, 245, 230)
+namer.Visible = false
+namer.Parent = gui
+corner(namer, 20)
+
+local namerTitle = text(namer, {
+	Position = UDim2.new(0, 16, 0, 10),
+	Size = UDim2.new(1, -32, 0, 40),
+	Text = "",
+	TextColor3 = Color3.fromRGB(90, 50, 160),
+})
+local nameBox = Instance.new("TextBox")
+nameBox.Position = UDim2.new(0, 20, 0, 62)
+nameBox.Size = UDim2.new(1, -40, 0, 48)
+nameBox.BackgroundColor3 = Color3.new(1, 1, 1)
+nameBox.Font = Enum.Font.FredokaOne
+nameBox.TextScaled = true
+nameBox.TextColor3 = Color3.fromRGB(40, 40, 60)
+nameBox.PlaceholderText = "Type a name..."
+nameBox.ClearTextOnFocus = false
+nameBox.Text = ""
+nameBox.Parent = namer
+corner(nameBox, 10)
+local nameSave = button(namer, {
+	Position = UDim2.new(0, 20, 1, -64),
+	Size = UDim2.new(0.5, -26, 0, 48),
+	BackgroundColor3 = Color3.fromRGB(80, 200, 120),
+	Text = "Save name",
+})
+local nameSkip = button(namer, {
+	Position = UDim2.new(0.5, 6, 1, -64),
+	Size = UDim2.new(0.5, -26, 0, 48),
+	BackgroundColor3 = Color3.fromRGB(160, 160, 175),
+	Text = "Skip",
+})
 
 ---------------------------------------------------------------------------------------------
 -- Helpers
@@ -150,6 +338,36 @@ local function formatTime(seconds)
 	return string.format("%d:%05.2f", math.floor(seconds / 60), seconds % 60)
 end
 
+local function coinCount()
+	local c = stats:FindFirstChild("Coins")
+	return c and c.Value or 0
+end
+
+local function refreshShop()
+	shopCoins.Text = "You have 💰 " .. coinCount() .. " coins"
+	local owned = {}
+	local ok, decoded = pcall(function()
+		return HttpService:JSONDecode(player:GetAttribute("OwnedSkins") or "{}")
+	end)
+	if ok and typeof(decoded) == "table" then
+		owned = decoded
+	end
+	local wearing = player:GetAttribute("Skin") or "normal"
+	for _, skin in ipairs(SKINS) do
+		local buy = shopRows[skin.id]
+		if wearing == skin.id then
+			buy.Text = "Wearing ✅"
+			buy.BackgroundColor3 = Color3.fromRGB(80, 200, 120)
+		elseif owned[skin.id] or skin.price == 0 then
+			buy.Text = "Wear"
+			buy.BackgroundColor3 = Color3.fromRGB(80, 170, 240)
+		else
+			buy.Text = "💰 " .. skin.price
+			buy.BackgroundColor3 = coinCount() >= skin.price and Color3.fromRGB(255, 160, 40) or Color3.fromRGB(170, 170, 180)
+		end
+	end
+end
+
 local function refreshStats()
 	local stage = stats:FindFirstChild("Stage")
 	local pets = stats:FindFirstChild("Pets")
@@ -158,6 +376,10 @@ local function refreshStats()
 	end
 	if pets then
 		petsLabel.Text = "🐾 " .. pets.Value .. "/" .. PET_COUNT
+	end
+	coinsLabel.Text = "💰 " .. coinCount()
+	if shop.Visible then
+		refreshShop()
 	end
 end
 
@@ -173,34 +395,154 @@ stats.ChildAdded:Connect(function(child)
 	refreshStats()
 end)
 refreshStats()
+player:GetAttributeChangedSignal("Skin"):Connect(refreshShop)
+player:GetAttributeChangedSignal("OwnedSkins"):Connect(refreshShop)
+
+shopButton.MouseButton1Click:Connect(function()
+	play("click")
+	shop.Visible = not shop.Visible
+	if shop.Visible then
+		refreshShop()
+	end
+end)
+shopClose.MouseButton1Click:Connect(function()
+	play("click")
+	shop.Visible = false
+end)
+
+muteButton.MouseButton1Click:Connect(function()
+	muted = not muted
+	muteButton.Text = muted and "🔇 Muted" or "🔊 Sound"
+	if music then
+		music.Volume = muted and 0 or 0.25
+	end
+end)
+
+-- naming: only the newest rescued pet waits for a name
+local namingIndex = nil
+local finishWaiting = false -- the finish panel waits until the name box is closed
+
+local function closeNamer()
+	namer.Visible = false
+	namingIndex = nil
+	if finishWaiting then
+		finishWaiting = false
+		-- wait a moment, so the click that closed the name box can't also press "Play again"
+		task.delay(0.6, function()
+			panel.Visible = true
+		end)
+	end
+end
+
+local function askForName(index, petName, emoji)
+	namingIndex = index
+	namerTitle.Text = "Name your " .. petName .. "! " .. emoji
+	nameBox.Text = ""
+	namer.Visible = true
+end
+
+nameBox:GetPropertyChangedSignal("Text"):Connect(function()
+	if utf8.len(nameBox.Text) and utf8.len(nameBox.Text) > NAME_LIMIT then
+		nameBox.Text = string.sub(nameBox.Text, 1, utf8.offset(nameBox.Text, NAME_LIMIT + 1) - 1)
+	end
+end)
+
+local function sendName()
+	local name = nameBox.Text
+	if namingIndex and string.match(name, "%S") then
+		remote:FireServer("namePet", namingIndex, name)
+	end
+	nameBox:ReleaseFocus()
+	closeNamer()
+end
+
+nameSave.MouseButton1Click:Connect(function()
+	play("click")
+	sendName()
+end)
+nameBox.FocusLost:Connect(function(enterPressed)
+	if enterPressed then
+		sendName()
+	end
+end)
+nameSkip.MouseButton1Click:Connect(function()
+	play("click")
+	closeNamer()
+end)
+
+---------------------------------------------------------------------------------------------
+-- Coins: spin them, and hide the ones you already picked up this run
+---------------------------------------------------------------------------------------------
+local coinParts = {} -- [coin id] = part
+local coinBase = {} -- [part] = centre position
+
+local function addCoin(d)
+	if d:IsA("BasePart") and d.Name == "Coin" and d:GetAttribute("CoinId") then
+		coinParts[d:GetAttribute("CoinId")] = d
+		coinBase[d] = d.Position
+	end
+end
+for _, d in ipairs(course:GetDescendants()) do
+	addCoin(d)
+end
+course.DescendantAdded:Connect(addCoin)
 
 ---------------------------------------------------------------------------------------------
 -- Messages from the server
 ---------------------------------------------------------------------------------------------
 local frozenTime = nil -- shows the final time after finishing
 
-remote.OnClientEvent:Connect(function(kind, a, b)
+remote.OnClientEvent:Connect(function(kind, a, b, c)
 	if kind == "start" then
 		frozenTime = nil
 		showToast("Go go go! Rescue all the pets! 🐾")
 	elseif kind == "rescued" then
 		showToast("You rescued the " .. a .. "! " .. b)
+		play("rescue")
 		confetti()
+		if c then
+			askForName(c, a, b)
+		end
 	elseif kind == "checkpoint" then
 		showToast("Checkpoint " .. a .. " ✅")
+		play("checkpoint")
 	elseif kind == "finish" then
 		-- show the server's official time, so the timer matches the panel
 		frozenTime = nil
 		if a then
 			timerLabel.Text = "⏱ " .. a
 		end
+		play("finish")
 		confetti()
 		panelInfo.Text = (a and ("Your time: " .. a .. "   Best: " .. b)) or ("Best time: " .. b)
-		panel.Visible = true
+		if namer.Visible then
+			finishWaiting = true -- show it after the Golden Puppy gets its name
+		else
+			panel.Visible = true
+		end
+	elseif kind == "coin" then
+		local part = coinParts[a]
+		if part then
+			part.LocalTransparencyModifier = 1
+		end
+		play("coin")
+	elseif kind == "coinsReset" then
+		for _, part in pairs(coinParts) do
+			part.LocalTransparencyModifier = 0
+		end
+	elseif kind == "daily" then
+		showToast("🎁 Daily reward, day " .. a .. ": +" .. b .. " coins!")
+		play("buy")
+	elseif kind == "bought" then
+		showToast("You bought " .. a .. "! 🎉")
+		play("buy")
+	elseif kind == "toast" then
+		showToast(a)
 	end
 end)
 
 playAgain.MouseButton1Click:Connect(function()
+	play("click")
 	panel.Visible = false
 	frozenTime = nil
 	timerLabel.Text = "⏱ 0:00.00"
@@ -208,6 +550,8 @@ playAgain.MouseButton1Click:Connect(function()
 end)
 
 RunService.RenderStepped:Connect(function()
+	local t = os.clock()
+
 	local start = player:GetAttribute("RunStart")
 	if start then
 		local elapsed = workspace:GetServerTimeNow() - start
@@ -215,6 +559,27 @@ RunService.RenderStepped:Connect(function()
 		timerLabel.Text = "⏱ " .. formatTime(elapsed)
 	elseif frozenTime then
 		timerLabel.Text = "⏱ " .. formatTime(frozenTime)
+	end
+
+	-- spinning coins (only on this screen; the server's coins stay still)
+	for part, base in pairs(coinBase) do
+		if part.LocalTransparencyModifier < 1 then
+			part.CFrame = CFrame.new(base) * CFrame.Angles(0, t * 2.5, 0)
+		end
+	end
+
+	-- rainbow pets
+	local pets = workspace:FindFirstChild("Pets")
+	if pets then
+		for i, model in ipairs(pets:GetChildren()) do
+			if model:GetAttribute("Rainbow") then
+				for k, p in ipairs(model:GetChildren()) do
+					if p:IsA("BasePart") and p.Name ~= "Dark" then
+						p.Color = Color3.fromHSV((t * 0.25 + i * 0.12 + k * 0.03) % 1, 0.6, 1)
+					end
+				end
+			end
+		end
 	end
 end)
 
@@ -237,6 +602,7 @@ local function hookJumpPad(part)
 		if hrp and typeof(velocity) == "Vector3" then
 			lastLaunch = os.clock()
 			hrp.AssemblyLinearVelocity = velocity
+			play("boing")
 		end
 	end)
 end
