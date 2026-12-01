@@ -956,6 +956,11 @@ remote.OnClientEvent:Connect(function(kind, a, b)
 	elseif kind == "checkpoint" then
 		showToast("Checkpoint " .. a .. " ✅")
 	elseif kind == "finish" then
+		-- show the server's official time, so the timer matches the panel
+		frozenTime = nil
+		if a then
+			timerLabel.Text = "⏱ " .. a
+		end
 		confetti()
 		panelInfo.Text = (a and ("Your time: " .. a .. "   Best: " .. b)) or ("Best time: " .. b)
 		panel.Visible = true
